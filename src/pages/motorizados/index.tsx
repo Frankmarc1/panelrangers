@@ -12,6 +12,11 @@ import { FirebaseDataTable } from '../../components/FirebaseDataTable/FirebaseDa
 import { MotorizedTabs } from '../../components/MotorizedTabs/MotorizedTabs';
 import { db_client } from '../../firebase/client';
 import { Dashboard } from '../../layout/Dashboard/Dashboard';
+import { Motorized } from '../../types/motorized';
+import {
+  getSupportCalculationState,
+  toSafeNumber,
+} from '../../app/supportFund/rangerSupport';
 import { normalizePeruPhoneForSearch } from '../../utils/phone';
 
 const normalizeUpperText = (value: string): string => {
@@ -37,6 +42,8 @@ const Motorizados = () => {
   const [phoneSearch, setPhoneSearch] = useState('');
   const [nameSearch, setNameSearch] = useState('');
   const [lastNameSearch, setLastNameSearch] = useState('');
+  const [supportFilter, setSupportFilter] = useState<'TODOS' | 'DISPONIBLE' | 'PENDIENTE'>('TODOS');
+  const [amountSort, setAmountSort] = useState<'NINGUNO' | 'MAYOR' | 'MENOR'>('NINGUNO');
 
   const normalizedPhoneSearch = useMemo(() => {
     return normalizePeruPhoneForSearch(phoneSearch);
@@ -55,11 +62,15 @@ const Motorizados = () => {
       normalizedPhoneSearch,
       normalizedNameSearch,
       normalizedLastNameSearch,
+      supportFilter,
+      amountSort,
     ].join('-');
   }, [
     normalizedPhoneSearch,
     normalizedNameSearch,
     normalizedLastNameSearch,
+    supportFilter,
+    amountSort,
   ]);
 
   const motorizedQuery = useMemo(() => {
@@ -106,12 +117,44 @@ const Motorizados = () => {
     setPhoneSearch('');
     setNameSearch('');
     setLastNameSearch('');
+    setSupportFilter('TODOS');
+    setAmountSort('NINGUNO');
   };
 
   const hasFilters =
     phoneSearch.trim().length > 0 ||
     nameSearch.trim().length > 0 ||
-    lastNameSearch.trim().length > 0;
+    lastNameSearch.trim().length > 0 ||
+    supportFilter !== 'TODOS' ||
+    amountSort !== 'NINGUNO';
+  const hasSupportTableControls =
+    supportFilter !== 'TODOS' || amountSort !== 'NINGUNO';
+
+  const supportDataFilter = useMemo(() => {
+    if (supportFilter === 'TODOS') return undefined;
+
+    return (ranger: Motorized) => {
+      const state = getSupportCalculationState(ranger.support);
+
+      if (supportFilter === 'DISPONIBLE') return state === 'AVAILABLE';
+
+      return state === 'PENDING';
+    };
+  }, [supportFilter]);
+
+  const supportDataSorter = useMemo(() => {
+    if (amountSort === 'NINGUNO') return undefined;
+
+    return (a: Motorized, b: Motorized) => {
+      const amountA = toSafeNumber(a.support?.availableAmount);
+      const amountB = toSafeNumber(b.support?.availableAmount);
+      const diff = amountA - amountB;
+
+      if (diff !== 0) return amountSort === 'MAYOR' ? -diff : diff;
+
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    };
+  }, [amountSort]);
 
   return (
     <Dashboard>
@@ -193,6 +236,30 @@ const Motorizados = () => {
             Limpiar
           </button>
         )}
+
+        <select
+          value={supportFilter}
+          onChange={(event) =>
+            setSupportFilter(event.target.value as 'TODOS' | 'DISPONIBLE' | 'PENDIENTE')
+          }
+          style={inputStyle}
+        >
+          <option value="TODOS">Todos los fondos</option>
+          <option value="DISPONIBLE">Monto mayor a cero</option>
+          <option value="PENDIENTE">Pendientes de cálculo</option>
+        </select>
+
+        <select
+          value={amountSort}
+          onChange={(event) =>
+            setAmountSort(event.target.value as 'NINGUNO' | 'MAYOR' | 'MENOR')
+          }
+          style={inputStyle}
+        >
+          <option value="NINGUNO">Orden original</option>
+          <option value="MAYOR">Mayor fondo disponible</option>
+          <option value="MENOR">Menor fondo disponible</option>
+        </select>
       </div>
 
       <div
@@ -204,7 +271,7 @@ const Motorizados = () => {
       >
         <div
           style={{
-            minWidth: 760,
+            minWidth: 1160,
           }}
         >
           <FirebaseDataTable
@@ -214,10 +281,19 @@ const Motorizados = () => {
               'D.N.I',
               'TELEFONO',
               'NOMBRE Y APELLIDOS',
-              'DATOS EN LA APP',
+              'ACCESO FONDO',
+              'FONDO DISPONIBLE',
+              'ESTADO DE CÁLCULO',
+              'PERIODO EVALUADO',
+              'ACTUALIZADO',
+              'FECHA DE REGISTRO',
               'ACCIONES',
             ]}
             RowComponent={RowMotorized}
+            dataFilter={supportDataFilter}
+            dataSorter={supportDataSorter}
+            emptyMessage='No hay Rangers que coincidan con los filtros.'
+            disablePagination={hasSupportTableControls}
           />
         </div>
       </div>

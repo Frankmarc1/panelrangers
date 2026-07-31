@@ -1,97 +1,145 @@
 import {
-  collection,
-  deleteDoc,
   doc,
   getDoc,
-  getDocs,
-  query,
-  setDoc,
-  updateDoc,
-  where,
+  runTransaction,
+  serverTimestamp,
 } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 
-import { db_client } from '../../../firebase/client';
+import { auth_client, db_client } from '../../../firebase/client';
+import { normalizePeruPhoneForSearch } from '../../../utils/phone';
+import { createApprovedRangerTransactionPlan } from './approveSubscriptionData';
 
-export const subscribeMotorized = async (id: string) => {
-  const docSubs = doc(db_client, `suscripciones/${id}`);
-  const docMotorized = doc(db_client, `users_motorizados/${id}`);
+export interface SubscribeMotorizedConfig {
+  agencyId: string;
+  phaseId: string;
+  percentage?: number;
+  rangerType?: string;
+}
+
+const approvingSubscriptionIds = new Set<string>();
+
+const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : 'No se pudo completar la aprobación.';
+
+export const subscribeMotorized = async (
+  id: string,
+  config: SubscribeMotorizedConfig
+) => {
+  const uid = id.trim();
+  const adminUid = auth_client.currentUser?.uid || '';
+
+  if (!uid) {
+    toast.error('No se encontró el UID de la solicitud.');
+    return false;
+  }
+
+  if (approvingSubscriptionIds.has(uid)) {
+    toast.error('Esta solicitud ya se está aprobando.');
+    return false;
+  }
+
+  if (!adminUid) {
+    toast.error('No se encontró el administrador actual.');
+    return false;
+  }
+
+  if (!config.agencyId) {
+    toast.error('Selecciona una agencia antes de aprobar.');
+    return false;
+  }
+
+  if (!config.phaseId) {
+    toast.error('Selecciona una fase antes de aprobar.');
+    return false;
+  }
+
+  approvingSubscriptionIds.add(uid);
+
+  const subscriptionRef = doc(db_client, 'suscripciones', uid);
+  const motorizedRef = doc(db_client, 'users_motorizados', uid);
+  const accountRef = doc(db_client, 'accounts', 'rangers', 'account', uid);
+  const agencyRef = doc(db_client, 'empresas_agencia', config.agencyId);
+  const phaseRef = doc(db_client, 'fases', config.phaseId);
+  const masterRef = doc(db_client, 'rangers_masters', adminUid);
 
   try {
-    const snapSubs = await getDoc(docSubs);
+    const [agencySnap, phaseSnap] = await Promise.all([
+      getDoc(agencyRef),
+      getDoc(phaseRef),
+    ]);
 
-    if (!snapSubs.exists()) {
-      toast.error('No existe la subscripción seleccionada.');
-      return false;
+    if (!agencySnap.exists()) {
+      throw new Error('La agencia seleccionada no existe.');
     }
 
-    const subsData = snapSubs.data();
-
-    const accountQuery = query(
-      collection(db_client, 'accounts/rangers/account'),
-      where('referenceProfile', '==', docSubs)
-    );
-
-    const snapAccount = await getDocs(accountQuery);
-
-    if (snapAccount.empty) {
-      toast.error('No existe una cuenta asociada a este motorizado.');
-      return false;
+    if (!phaseSnap.exists()) {
+      throw new Error('La fase seleccionada no existe.');
     }
 
-    /**
-     * 1. Primero intenta actualizar la cuenta.
-     * Si aquí falla por permisos, no crea nada más.
-     */
-    try {
-      for (const accountDoc of snapAccount.docs) {
-        await updateDoc(accountDoc.ref, {
-          referenceProfile: docMotorized,
-        });
-      }
+    await runTransaction(db_client, async (transaction) => {
+      const subscriptionSnap = await transaction.get(subscriptionRef);
+      const motorizedSnap = await transaction.get(motorizedRef);
+      const accountSnap = await transaction.get(accountRef);
+      const subscriptionData = subscriptionSnap.exists()
+        ? subscriptionSnap.data()
+        : undefined;
+      const timestamp = serverTimestamp();
 
-      console.log('✅ Cuenta actualizada correctamente');
-    } catch (error) {
-      console.error('❌ Error actualizando cuenta:', error);
-      toast.error('Sin permiso para actualizar la cuenta.');
-      return false;
-    }
-
-    /**
-     * 2. Luego crea/migra al motorizado.
-     */
-    try {
-      await setDoc(docMotorized, {
-        ...subsData,
-        id,
-        thisRef: docMotorized,
-        status: 'ENABLED',
+      const plan = createApprovedRangerTransactionPlan({
+        uid,
+        subscriptionExists: subscriptionSnap.exists(),
+        subscriptionData,
+        motorizedExists: motorizedSnap.exists(),
+        accountExists: accountSnap.exists(),
+        buildOptions: {
+          references: {
+            motorizedRef,
+            agencyRef,
+            masterRef,
+            phaseRef,
+          },
+          timestamps: {
+            timeUpdate: timestamp,
+            updatedAt: timestamp,
+            approvedAt: timestamp,
+            reviewedAt: timestamp,
+            documentReviewedAt: timestamp,
+          },
+          reviewedBy: masterRef,
+          percentage: config.percentage,
+          rangerType: config.rangerType,
+          phoneSearch: subscriptionData?.phone
+            ? normalizePeruPhoneForSearch(String(subscriptionData.phone))
+            : undefined,
+        },
       });
 
-      console.log('✅ Motorizado creado correctamente');
-    } catch (error) {
-      console.error('❌ Error creando motorizado:', error);
-      toast.error('Sin permiso para crear el motorizado.');
-      return false;
-    }
+      transaction.set(motorizedRef, plan.motorizedData);
+      transaction.update(accountRef, plan.accountUpdate);
 
-    /**
-     * 3. Finalmente elimina la suscripción.
-     */
-    try {
-      await deleteDoc(docSubs);
+      if (plan.deleteSubscription) {
+        transaction.delete(subscriptionRef);
+      }
+    });
 
-      console.log('✅ Subscripción eliminada correctamente');
-    } catch (error) {
-      console.error('❌ Error eliminando subscripción:', error);
-      toast.error('Motorizado creado, pero no se pudo eliminar la subscripción.');
-      return false;
-    }
+    console.info('Aprobación de Ranger completada.', {
+      uid,
+      adminUid,
+      result: 'success',
+    });
 
     return true;
   } catch (error) {
-    console.error('Error general al completar subscripción:', error);
-    toast.error('No se pudo completar la subscripción.');
+    console.error('Error aprobando Ranger.', {
+      uid,
+      adminUid,
+      result: 'error',
+      message: getErrorMessage(error),
+    });
+    toast.error(getErrorMessage(error));
     return false;
+  } finally {
+    approvingSubscriptionIds.delete(uid);
   }
 };

@@ -13,7 +13,7 @@ import {
   startAfter,
   Unsubscribe,
 } from 'firebase/firestore';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
 import { Spinner } from '../spinner/Spinner';
 
@@ -30,6 +30,11 @@ interface Props {
   }) => JSX.Element;
   perPage?: number;
   headers: string[];
+  rowProps?: any;
+  dataFilter?: (value: any) => boolean;
+  dataSorter?: (a: any, b: any) => number;
+  emptyMessage?: string;
+  disablePagination?: boolean;
 }
 
 export const FirebaseDataTable = (props: Props) => {
@@ -45,25 +50,45 @@ export const FirebaseDataTable = (props: Props) => {
   let unSubscribeNextPage: Unsubscribe | null = null;
   let unSubscribePrevPage: Unsubscribe | null = null;
 
-  const fecthData = (snap: QuerySnapshot<DocumentData>) => {
-    const data = snap.docs.map((doc) => doc.data());
+  const fecthData = useCallback((snap: QuerySnapshot<DocumentData>) => {
+    let data = snap.docs.map((doc) => ({
+      __docId: doc.id,
+      ...doc.data(),
+    }));
+
+    if (props.dataFilter) {
+      data = data.filter(props.dataFilter);
+    }
+
+    if (props.dataSorter) {
+      data = [...data].sort(props.dataSorter);
+    }
 
     setFirstDoc(snap.docs[0] || null);
     setLastDoc(snap.docs[snap.docs.length - 1] || null);
     setData(data);
+    if (props.disablePagination) {
+      setTotal(data.length);
+      setPage(1);
+    }
     setLoading(false);
-  };
+  }, [props.dataFilter, props.dataSorter, props.disablePagination]);
 
   useEffect(() => {
     setLoading(true);
-    const unSubscribe = onSnapshot(query(props.qi, limit(perPage)), fecthData);
+    const unSubscribe = onSnapshot(
+      props.disablePagination ? props.qi : query(props.qi, limit(perPage)),
+      fecthData
+    );
 
-    getDocs(props.qi).then((snap) => setTotal(snap.size));
+    if (!props.disablePagination) {
+      getDocs(props.qi).then((snap) => setTotal(snap.size));
+    }
 
     return () => {
       unSubscribe();
     };
-  }, [props.qi, perPage]);
+  }, [props.qi, perPage, fecthData, props.disablePagination]);
 
   const nextPage = () => {
     if (unSubscribeNextPage) {
@@ -105,20 +130,37 @@ export const FirebaseDataTable = (props: Props) => {
                 <tr>
                   {React.Children.toArray(
                     props.headers.map((header) => (
-                      <th className={`${style.zindex} font-bold`}>{header}</th>
+                      <th key={header} className={`${style.zindex} font-bold`}>{header}</th>
                     ))
                   )}
                 </tr>
               </thead>
               <tbody>
-                {React.Children.toArray(
-                  data.map((d) => <props.RowComponent values={d} />)
+                {data.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={props.headers.length}
+                      className='py-10 text-center text-sm text-gray-500'
+                    >
+                      {props.emptyMessage || 'No hay registros para mostrar.'}
+                    </td>
+                  </tr>
+                ) : (
+                  React.Children.toArray(
+                    data.map((d) => (
+                      <props.RowComponent
+                        key={d.id || d.__docId}
+                        values={d}
+                        props={props.rowProps}
+                      />
+                    ))
+                  )
                 )}
               </tbody>
             </table>
           </div>
 
-          <div className='flex justify-end items-center px-3'>
+          {!props.disablePagination && <div className='flex justify-end items-center px-3'>
             <div className='flex items-center mr-3'>
               <p className='mr-2'>Numero de filas</p>
               <select
@@ -160,7 +202,7 @@ export const FirebaseDataTable = (props: Props) => {
                 »
               </button>
             </div>
-          </div>
+          </div>}
         </>
       )}
     </div>

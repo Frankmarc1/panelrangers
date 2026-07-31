@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { ReactNode, useEffect, useState } from 'react';
 import { Toaster } from 'react-hot-toast';
-import { FaStore } from 'react-icons/fa';
+import { FaHandHoldingUsd, FaStore } from 'react-icons/fa';
 import {
   FaBuilding,
   FaClipboardList,
@@ -65,6 +65,11 @@ export const Dashboard = ({ children }: Props) => {
       title: 'Agencias',
       href: '/agencias',
       icon: <FaHome />,
+    },
+    {
+      title: 'Fondo de Apoyo',
+      href: '/fondo-apoyo',
+      icon: <FaHandHoldingUsd />,
     },
     {
       title: 'Empresas',

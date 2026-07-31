@@ -85,8 +85,6 @@ export const editMotorized = async (
     const cleanPhone = motorized.phone.trim();
 
     const data = {
-      activo: motorized.data_app === 'true',
-
       movilidad: {
         color: motorized.color.trim(),
         expiracionBrevete: motorized.date_exp_license,

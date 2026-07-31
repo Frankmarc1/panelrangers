@@ -13,6 +13,26 @@ interface Medal {
   reference: DocumentReference;
 }
 
+export interface RangerSupportEligibility {
+  totalDeliveries?: number;
+  totalReportValue?: number;
+  baseAmount?: number;
+  percentage?: number;
+  periodStart?: Timestamp | Date | null;
+  periodEnd?: Timestamp | Date | null;
+  calculatedAt?: Timestamp | Date | null;
+  calculatedByUid?: string | null;
+  calculatedByName?: string | null;
+}
+
+export interface RangerSupport {
+  activeRequestRef?: DocumentReference | null;
+  status?: string | null;
+  updatedAt?: Timestamp | Date | null;
+  availableAmount?: number;
+  eligibility?: RangerSupportEligibility | null;
+}
+
 export interface Motorized {
   activo: boolean;
   address: {
@@ -54,7 +74,9 @@ export interface Motorized {
   reference_fase: DocumentReference;
   reference_master: DocumentReference;
   status: string;
+  support?: RangerSupport | null;
   timeUp: Timestamp;
   timeUpdate: Timestamp;
+  updated_at?: Timestamp;
   tipo_ranger: string;
 }

@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { editMotorized } from '../../../app/motorized/helpers/editMotorized';
+import { RangerProfileAccessCard } from '../../../app/motorized/components/RangerProfileAccessCard';
 import { FloatingInput } from '../../../components/Inputs/FloatingInput';
 import { db_client } from '../../../firebase/client';
 import { Dashboard } from '../../../layout/Dashboard/Dashboard';
@@ -14,6 +15,7 @@ import { Params } from '../../../types/params';
 import { Phase } from '../../../types/phase';
 
 interface Props {
+  rangerId: string;
   motorized: Motorized;
   phases: Phase[];
   agencies: Agency[];
@@ -31,7 +33,6 @@ export interface MotorizedFields {
   color: string;
   date_exp_soat: string;
   date_exp_license: string;
-  data_app: string;
   phase: string;
   agency: string;
   type_contract: string;
@@ -91,6 +92,7 @@ export const getServerSideProps: GetServerSideProps<Props, Params> = async (
 
   return {
     props: {
+      rangerId: idMotorized,
       phases: JSON.parse(JSON.stringify(phases)),
       agencies: JSON.parse(JSON.stringify(agencies)),
       motorized: JSON.parse(JSON.stringify(data)),
@@ -101,6 +103,7 @@ export const getServerSideProps: GetServerSideProps<Props, Params> = async (
 };
 
 const EditMotorized = ({
+  rangerId,
   motorized,
   phases,
   agencies,
@@ -125,7 +128,6 @@ const EditMotorized = ({
       motorized.movilidad?.expiracionBrevete ?? ''
     );
 
-    setValue('data_app', String(motorized.activo ?? false));
     setValue('type_contract', motorized.tipo_ranger ?? '');
     setValue('phase', idPhase ?? '');
     setValue('agency', idAgency ?? '');
@@ -139,6 +141,11 @@ const EditMotorized = ({
       </Head>
 
       <section>
+        <RangerProfileAccessCard
+          rangerId={rangerId}
+          ranger={motorized}
+          agencyName={agencies.find((agency) => agency.id === idAgency)?.nombre || ''}
+        />
         <div className="card bg-base-100 shadow-xl pt-[1rem]">
           <div className="card-body">
             <form
@@ -250,17 +257,6 @@ const EditMotorized = ({
                 </h2>
 
                 <div className="mb-2 grid grid-cols-4 gap-4">
-                  <select
-                    defaultValue=""
-                    id="datos_app"
-                    className="select input-md w-full mb-4 block px-2.8 pb-2.5 pt-4 text-sm text-gray-900 bg-transparent rounded-lg border-1 border-gray-300 appearance-none focus:outline-none focus:ring-0 focus:border-blue-600 peer"
-                    {...register('data_app')}
-                  >
-                    <option value="">Seleccionar datos</option>
-                    <option value="false">Pendientes</option>
-                    <option value="true">Completados</option>
-                  </select>
-
                   <select
                     defaultValue=""
                     id="fases"

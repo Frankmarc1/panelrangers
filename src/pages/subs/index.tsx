@@ -1,17 +1,20 @@
 import {
   collection,
+  getDocs,
   orderBy,
   query,
   where,
 } from 'firebase/firestore';
 import Head from 'next/head';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { RowSubs } from '../../app/motorized/RowSubs';
 import { FirebaseDataTable } from '../../components/FirebaseDataTable/FirebaseDataTable';
 import { MotorizedTabs } from '../../components/MotorizedTabs/MotorizedTabs';
 import { db_client } from '../../firebase/client';
 import { Dashboard } from '../../layout/Dashboard/Dashboard';
+import { Agency } from '../../types/agency';
+import { Phase } from '../../types/phase';
 import { normalizePeruPhoneForSearch } from '../../utils/phone';
 
 const normalizeUpperText = (value: string): string => {
@@ -37,6 +40,8 @@ const Subs = () => {
   const [phoneSearch, setPhoneSearch] = useState('');
   const [nameSearch, setNameSearch] = useState('');
   const [lastNameSearch, setLastNameSearch] = useState('');
+  const [agencies, setAgencies] = useState<Agency[]>([]);
+  const [phases, setPhases] = useState<Phase[]>([]);
 
   const normalizedPhoneSearch = useMemo(() => {
     return normalizePeruPhoneForSearch(phoneSearch);
@@ -61,6 +66,30 @@ const Subs = () => {
     normalizedNameSearch,
     normalizedLastNameSearch,
   ]);
+
+  useEffect(() => {
+    const loadApprovalOptions = async () => {
+      const [agencySnap, phaseSnap] = await Promise.all([
+        getDocs(collection(db_client, 'empresas_agencia')),
+        getDocs(collection(db_client, 'fases')),
+      ]);
+
+      setAgencies(
+        agencySnap.docs
+          .map((item) => ({ id: item.id, ...item.data() } as Agency))
+          .filter((agency) => agency.estado !== false)
+      );
+      setPhases(
+        phaseSnap.docs
+          .map((item) => ({ id: item.id, ...item.data() } as Phase))
+          .sort((a, b) => Number(a.orden || 0) - Number(b.orden || 0))
+      );
+    };
+
+    loadApprovalOptions().catch((error) => {
+      console.error('No se pudieron cargar opciones de aprobación.', error);
+    });
+  }, []);
 
   const subsQuery = useMemo(() => {
     const subsRef = collection(db_client, 'suscripciones');
@@ -219,6 +248,7 @@ const Subs = () => {
               'ACCIONES',
             ]}
             RowComponent={RowSubs}
+            rowProps={{ agencies, phases }}
           />
         </div>
       </div>

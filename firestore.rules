@@ -1,0 +1,352 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function veryMasterPath() {
+      return /databases/$(database)/documents/accounts/very-masters/account/$(request.auth.uid);
+    }
+
+    function empresaAccountPath() {
+      return /databases/$(database)/documents/accounts/empresas/account_empresa/$(request.auth.uid);
+    }
+
+    function isEmpresaAccount() {
+      return signedIn()
+        && exists(empresaAccountPath())
+        && get(empresaAccountPath()).data.status == true
+        && get(empresaAccountPath()).data.typeUser == "empresa";
+    }
+
+    function isEmpresaOfCompany(companyId) {
+      return isEmpresaAccount()
+        && get(empresaAccountPath()).data.referenceProfile == /databases/$(database)/documents/empresas/$(companyId);
+    }
+
+    function isVeryMasterJefe() {
+      return signedIn()
+        && exists(veryMasterPath())
+        && get(veryMasterPath()).data.status == true
+        && get(veryMasterPath()).data.typeUser == "jefe";
+    }
+
+    function isVeryAdmin() {
+      return signedIn()
+        && exists(veryMasterPath())
+        && get(veryMasterPath()).data.status == true
+        && get(veryMasterPath()).data.typeUser == "VERY_ADMIN";
+    }
+
+    function canManageSupportFund() {
+      return isVeryAdmin() || isVeryMasterJefe();
+    }
+
+    function isSupportOwnerByResource() {
+      return signedIn()
+        && resource.data.applicantUid == request.auth.uid;
+    }
+
+    function isSupportOwnerByRequest() {
+      return signedIn()
+        && request.resource.data.applicantUid == request.auth.uid
+        && request.resource.data.applicantType == "RANGER";
+    }
+
+    function supportCalculationFieldsUnchanged() {
+      let oldSupport = resource.data.get("support", {});
+      let newSupport = request.resource.data.get("support", {});
+
+      return oldSupport.get("availableAmount", null) == newSupport.get("availableAmount", null)
+        && oldSupport.get("eligibility", null) == newSupport.get("eligibility", null);
+    }
+
+    function rangerAccessFieldsUnchanged() {
+      return request.resource.data.get("activo", null) == resource.data.get("activo", null)
+        && request.resource.data.get("status", null) == resource.data.get("status", null);
+    }
+
+    function isVeryGoOrder() {
+      return resource.data.source == "VERYGO";
+    }
+
+    function onlyDeliveryFieldsChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        "dispatchStatus",
+        "updated_at",
+        "statusHistory",
+        "rangerFlow",
+        "lockedByRanger",
+        "fulfillmentOwner",
+        "dispatchChannel",
+        "assignedRanger",
+        "assignedRangerId",
+        "assignedRangerName",
+        "assignedRangerPhone",
+        "assignedRangerImage",
+        "assignedRangerRef",
+        "reassignedBy",
+        "reassignedAt",
+        "reassignedReason",
+        "deliveryIncidence",
+        "deliveryIncidenceAt",
+        "deliveryIncidenceReason",
+        "timeAsignado",
+        "timeOrigenOut",
+        "timeOrigenIn",
+        "timeEnd",
+        "ref_ranger_order"
+      ]);
+    }
+
+    function onlyCustomerDeliveryFieldsChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        "dispatchStatus",
+        "updated_at",
+        "statusHistory",
+        "rangerFlow",
+        "lockedByRanger",
+        "fulfillmentOwner",
+        "dispatchChannel",
+        "assignedRanger",
+        "assignedRangerId",
+        "assignedRangerName",
+        "assignedRangerPhone",
+        "assignedRangerImage",
+        "deliveryIncidence",
+        "deliveryIncidenceAt",
+        "deliveryIncidenceReason"
+      ]);
+    }
+
+    function onlyDailyReturnProofFieldsChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        "proofImageUrl",
+        "operationCode",
+        "userComment",
+        "status",
+        "uploadedAt"
+      ]);
+    }
+
+    match /accounts/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /accounts/very-masters/account/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /clientes/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /clientes/{clienteId}/orders/{orderId} {
+      allow get, list: if isVeryMasterJefe();
+
+      allow update: if isVeryMasterJefe()
+        && onlyCustomerDeliveryFieldsChanged();
+
+      allow create, delete: if false;
+    }
+
+    match /verygoOrderCodes/{orderCode} {
+      allow get, list: if isEmpresaOfCompany(resource.data.companyId)
+        && resource.data.source == "VERYGO";
+
+      allow create, update, delete: if false;
+    }
+
+    match /{path=**}/miscupones/{cuponId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /codes_orders/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /cupones/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /empresas/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /{path=**}/very-menu/{orderId} {
+      allow get, list: if isVeryMasterJefe()
+        && isVeryGoOrder();
+
+      allow update: if isVeryMasterJefe()
+        && isVeryGoOrder()
+        && request.resource.data.source == resource.data.source
+        && onlyDeliveryFieldsChanged();
+
+      allow create: if false;
+      allow delete: if false;
+    }
+
+    match /{path=**}/comercios/{storeId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /empresas_agencia/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /{path=**}/agencia_empresas/{companyId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /{path=**}/agencia_reporte_pedidos/{reportId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /fases/{document=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /home/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /main_categories/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /promociones/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /rangers_masters/{document=**} {
+      allow read: if true;
+      allow write: if get(get(/databases/$(database)/documents/rangers_masters/$(request.auth.uid)).data.reference_rol).data.name == "admin";
+    }
+
+    match /roles/{document=**} {
+      allow read: if true;
+      allow write: if get(get(/databases/$(database)/documents/rangers_masters/$(request.auth.uid)).data.reference_rol).data.name == "admin";
+    }
+
+    match /roles_very/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /sector_economicos/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /stores_copy_search/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /suscripciones/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /tarifas/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /tipo_movilidad/{document=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /users_motorizados/{document=**} {
+      allow read: if true;
+      allow create, delete: if true;
+      allow update: if canManageSupportFund()
+        || (supportCalculationFieldsUnchanged() && rangerAccessFieldsUnchanged());
+    }
+
+    match /solicitudes_verymenu/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /{path=**}/very_pedidos_reportados/{orderId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /{path=**}/orders/{orderId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /subdomains/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /{path=**}/agencia_pedidos_reportados/{orderId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /ediciones/{document=**} {
+      allow read, write: if true;
+    }
+
+    match /category_store_index/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    // =========================
+    // FONDO DE APOYO RANGERS
+    // =========================
+
+    match /support_requests/{requestId} {
+      allow get, list: if canManageSupportFund()
+        || isSupportOwnerByResource();
+
+      allow create: if isSupportOwnerByRequest();
+
+      allow update: if canManageSupportFund();
+
+      allow delete: if false;
+    }
+
+    match /support_agreements/{agreementId} {
+      allow get, list: if canManageSupportFund()
+        || isSupportOwnerByResource();
+
+      allow create, update: if canManageSupportFund();
+
+      allow delete: if false;
+
+      match /daily_returns/{dailyReturnId} {
+        allow get, list: if canManageSupportFund()
+          || (
+            signedIn()
+            && get(/databases/$(database)/documents/support_agreements/$(agreementId)).data.applicantUid == request.auth.uid
+          );
+
+        allow create: if canManageSupportFund();
+
+        allow update: if canManageSupportFund()
+          || (
+            signedIn()
+            && get(/databases/$(database)/documents/support_agreements/$(agreementId)).data.applicantUid == request.auth.uid
+            && onlyDailyReturnProofFieldsChanged()
+            && request.resource.data.status == "EN_REVISION"
+          );
+
+        allow delete: if false;
+      }
+    }
+  }
+}
