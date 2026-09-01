@@ -10,3 +10,45 @@ body {
     Ubuntu, Cantarell, Fira Sans, Droid Sans, Helvetica Neue, sans-serif;
     background-color: #efefef;
 }
+
+* {
+  box-sizing: border-box;
+}
+
+img,
+video,
+canvas,
+svg {
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .dashboard-content .grid-cols-2,
+  .dashboard-content .grid-cols-3,
+  .dashboard-content .grid-cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-content .container {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .dashboard-content .card,
+  .dashboard-content form,
+  .dashboard-content input,
+  .dashboard-content select,
+  .dashboard-content textarea {
+    max-width: 100%;
+  }
+
+  .dashboard-content h1 {
+    overflow-wrap: anywhere;
+  }
+
+  .modal-box {
+    width: calc(100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
+    padding: 1rem;
+  }
+}

@@ -262,18 +262,7 @@ const Motorizados = () => {
         </select>
       </div>
 
-      <div
-        style={{
-          width: '100%',
-          overflowX: 'auto',
-          WebkitOverflowScrolling: 'touch',
-        }}
-      >
-        <div
-          style={{
-            minWidth: 1160,
-          }}
-        >
+      <div className='w-full min-w-0'>
           <FirebaseDataTable
             key={tableKey}
             qi={motorizedQuery}
@@ -295,7 +284,6 @@ const Motorizados = () => {
             emptyMessage='No hay Rangers que coincidan con los filtros.'
             disablePagination={hasSupportTableControls}
           />
-        </div>
       </div>
     </Dashboard>
   );

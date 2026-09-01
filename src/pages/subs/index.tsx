@@ -224,18 +224,7 @@ const Subs = () => {
         )}
       </div>
 
-      <div
-        style={{
-          width: '100%',
-          overflowX: 'auto',
-          WebkitOverflowScrolling: 'touch',
-        }}
-      >
-        <div
-          style={{
-            minWidth: 850,
-          }}
-        >
+      <div className='w-full min-w-0'>
           <FirebaseDataTable
             key={tableKey}
             qi={subsQuery}
@@ -250,7 +239,6 @@ const Subs = () => {
             RowComponent={RowSubs}
             rowProps={{ agencies, phases }}
           />
-        </div>
       </div>
     </Dashboard>
   );

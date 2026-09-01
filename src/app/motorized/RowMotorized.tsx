@@ -26,17 +26,18 @@ export const RowMotorized = ({ values }: { values: Motorized }) => {
   const [showDetail, setShowDetail] = useState(false);
   const supportState = getSupportCalculationState(values.support);
   const supportEligibility = values.support?.eligibility || null;
-  const docId = values.id || (values as Motorized & { __docId?: string }).__docId || '-';
   const supportAccessEnabled = isRangerSupportEnabled(values.activo, values.status);
+  const fullName = [values.profile?.name, values.profile?.lastName]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <>
       <tr>
-        <td> {values.profile?.dni} </td>
-        <td> {values.phone} </td>
+        <td>{values.profile?.dni || '-'}</td>
+        <td>{values.phone || '-'}</td>
         <td>
-          <p className='truncate w-[16rem]'>{values.profile?.name} {values.profile?.lastName}</p>
-          <p className='text-[11px] text-slate-400'>{docId}</p>
+          <p className='w-[16rem] truncate'>{fullName || 'Sin nombre registrado'}</p>
         </td>
         <td>
           <span className={`rounded-full px-2 py-1 text-xs font-bold ${supportAccessEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
@@ -71,13 +72,13 @@ export const RowMotorized = ({ values }: { values: Motorized }) => {
               )
             : '-'}{' '}
         </td>
-        <td className=''>
+        <td>
           {values.status == 'ELIMINADO' ? (
             <p className='text-xs text-error font-bold'> ELIMINADO </p>
           ) : (
-            <>
+            <div className='flex flex-wrap justify-end gap-2'>
               <button
-                className='btn btn-primary btn-sm mr-3'
+                className='btn btn-primary btn-sm'
                 onClick={() => setShowDetail(true)}
                 title='Ver datos del Ranger'
               >
@@ -85,7 +86,7 @@ export const RowMotorized = ({ values }: { values: Motorized }) => {
               </button>
 
               <Link href={`motorizados/${values.id}/editar`}>
-                <button className='btn btn-success btn-sm mr-3'>
+                <button className='btn btn-success btn-sm'>
                   <FaPen />
                 </button>
               </Link>
@@ -95,14 +96,14 @@ export const RowMotorized = ({ values }: { values: Motorized }) => {
                 as={`motorizados/${values.id}/cartilla`}
               >
                 <a>
-                  <button className='btn btn-info btn-sm mr-3'>
+                  <button className='btn btn-info btn-sm'>
                     <ImProfile />
                   </button>
                 </a>
               </Link>
 
               <button
-                className='btn btn-warning btn-sm mr-3'
+                className='btn btn-warning btn-sm'
                 onClick={() => {
                   unsubscribeMotorized(values.id);
                 }}
@@ -121,7 +122,7 @@ export const RowMotorized = ({ values }: { values: Motorized }) => {
               >
                 <FaUserAltSlash />
               </button>
-            </>
+            </div>
           )}
         </td>
       </tr>

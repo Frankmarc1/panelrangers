@@ -1,19 +1,14 @@
 import {
   CollectionReference,
   DocumentData,
-  endBefore,
   getDocs,
   limit,
-  limitToLast,
   onSnapshot,
   Query,
   query,
-  QueryDocumentSnapshot,
   QuerySnapshot,
-  startAfter,
-  Unsubscribe,
 } from 'firebase/firestore';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Spinner } from '../spinner/Spinner';
 
@@ -38,20 +33,48 @@ interface Props {
 }
 
 export const FirebaseDataTable = (props: Props) => {
-  const [firstDoc, setFirstDoc] =
-    useState<QueryDocumentSnapshot<DocumentData> | null>(null);
-  const [lastDoc, setLastDoc] =
-    useState<QueryDocumentSnapshot<DocumentData> | null>(null);
-  const [perPage, setPerPage] = useState<number>(props.perPage || 10);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const storageKeyRef = useRef('');
+  const restoredScrollRef = useRef(0);
+  const [perPage, setPerPage] = useState<number>(props.perPage || 25);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [stateReady, setStateReady] = useState(false);
   const [data, setData] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
-  let unSubscribeNextPage: Unsubscribe | null = null;
-  let unSubscribePrevPage: Unsubscribe | null = null;
+
+  useEffect(() => {
+    storageKeyRef.current = `firebase-table:${window.location.pathname}:${props.headers.join('|')}`;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKeyRef.current) || '{}');
+      if (Number(saved.perPage) > 0) setPerPage(Number(saved.perPage));
+      if (Number(saved.page) > 0) setPage(Number(saved.page));
+      if (Number(saved.scrollTop) >= 0) restoredScrollRef.current = Number(saved.scrollTop);
+    } catch {
+      // Un estado antiguo o incompleto no debe impedir cargar la tabla.
+    }
+    setStateReady(true);
+  }, [props.headers]);
+
+  useEffect(() => {
+    if (!stateReady || !storageKeyRef.current) return;
+    const currentScroll = scrollContainerRef.current?.scrollTop ?? restoredScrollRef.current;
+    let previousState = {};
+    try {
+      previousState = JSON.parse(sessionStorage.getItem(storageKeyRef.current) || '{}');
+    } catch {}
+    sessionStorage.setItem(
+      storageKeyRef.current,
+      JSON.stringify({ ...previousState, page, perPage, scrollTop: currentScroll })
+    );
+  }, [page, perPage, stateReady]);
 
   const fecthData = useCallback((snap: QuerySnapshot<DocumentData>) => {
-    let data = snap.docs.map((doc) => ({
+    const pageDocs = props.disablePagination
+      ? snap.docs
+      : snap.docs.slice((page - 1) * perPage, page * perPage);
+    let data = pageDocs.map((doc) => ({
       __docId: doc.id,
       ...doc.data(),
     }));
@@ -64,20 +87,19 @@ export const FirebaseDataTable = (props: Props) => {
       data = [...data].sort(props.dataSorter);
     }
 
-    setFirstDoc(snap.docs[0] || null);
-    setLastDoc(snap.docs[snap.docs.length - 1] || null);
     setData(data);
     if (props.disablePagination) {
       setTotal(data.length);
       setPage(1);
     }
     setLoading(false);
-  }, [props.dataFilter, props.dataSorter, props.disablePagination]);
+  }, [page, perPage, props.dataFilter, props.dataSorter, props.disablePagination]);
 
   useEffect(() => {
+    if (!stateReady) return;
     setLoading(true);
     const unSubscribe = onSnapshot(
-      props.disablePagination ? props.qi : query(props.qi, limit(perPage)),
+      props.disablePagination ? props.qi : query(props.qi, limit(perPage * page)),
       fecthData
     );
 
@@ -88,31 +110,81 @@ export const FirebaseDataTable = (props: Props) => {
     return () => {
       unSubscribe();
     };
-  }, [props.qi, perPage, fecthData, props.disablePagination]);
+  }, [props.qi, perPage, page, fecthData, props.disablePagination, stateReady]);
+
+  useEffect(() => {
+    const rows = tableRef.current?.querySelectorAll<HTMLTableRowElement>(
+      ':scope > tbody > tr'
+    );
+
+    rows?.forEach((row) => {
+      const rowIndex = Array.from(rows).indexOf(row);
+      const rowData = data[rowIndex];
+      row.dataset.rowId = String(rowData?.id || rowData?.__docId || rowIndex);
+      const cells = Array.from(row.children).filter(
+        (cell): cell is HTMLTableCellElement => cell instanceof HTMLTableCellElement
+      );
+
+      cells.forEach((cell, index) => {
+        cell.dataset.label = props.headers[index] || '';
+        const value = (cell.textContent || '').trim();
+        const hasVisibleControl = Boolean(
+          cell.querySelector('button, a, input, select, textarea, img, svg')
+        );
+        cell.dataset.empty = !hasVisibleControl && (value === '' || value === '-')
+          ? 'true'
+          : 'false';
+        delete cell.dataset.lastVisible;
+      });
+
+      const visibleCells = cells.filter((cell) => cell.dataset.empty !== 'true');
+      if (visibleCells.length) visibleCells[visibleCells.length - 1].dataset.lastVisible = 'true';
+    });
+  }, [data, props.headers]);
+
+  useEffect(() => {
+    if (loading || !scrollContainerRef.current || !storageKeyRef.current) return;
+
+    let saved: { scrollTop?: number; selectedRow?: string } = {};
+    try {
+      saved = JSON.parse(sessionStorage.getItem(storageKeyRef.current) || '{}');
+    } catch {}
+
+    const restorePosition = () => {
+      if (saved.selectedRow) {
+        const rows = tableRef.current?.querySelectorAll<HTMLTableRowElement>('tbody > tr');
+        const selectedRow = Array.from(rows || []).find(
+          (row) => row.dataset.rowId === saved.selectedRow
+        );
+        if (selectedRow) {
+          selectedRow.scrollIntoView({ block: 'center', inline: 'nearest' });
+          return;
+        }
+      }
+      scrollContainerRef.current!.scrollTop = Number(saved.scrollTop || restoredScrollRef.current || 0);
+    };
+
+    const firstFrame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(restorePosition);
+    });
+    const delayedRestore = window.setTimeout(restorePosition, 350);
+    restoredScrollRef.current = 0;
+
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      window.clearTimeout(delayedRestore);
+    };
+  }, [loading, data]);
 
   const nextPage = () => {
-    if (unSubscribeNextPage) {
-      unSubscribeNextPage();
-    }
-    setLoading(true);
-
-    unSubscribeNextPage = onSnapshot(
-      query(props.qi, startAfter(lastDoc), limit(perPage)),
-      fecthData
-    );
+    restoredScrollRef.current = 0;
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
     setPage((actualPage) => actualPage + 1);
   };
 
   const prevPage = () => {
-    if (unSubscribePrevPage) {
-      unSubscribePrevPage();
-    }
-    setLoading(true);
-
-    unSubscribePrevPage = onSnapshot(
-      query(props.qi, endBefore(firstDoc), limitToLast(perPage)),
-      fecthData
-    );
+    restoredScrollRef.current = 0;
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
     setPage((actualPage) => actualPage - 1);
   };
 
@@ -123,9 +195,41 @@ export const FirebaseDataTable = (props: Props) => {
       ) : (
         <>
           <div
-            className={`overflow-auto h-auto min-h-[30rem] max-h-[29.3rem] ${style.scroll} mb-4`}
+            ref={scrollContainerRef}
+            onScroll={(event) => {
+              if (!storageKeyRef.current) return;
+              let previousState = {};
+              try {
+                previousState = JSON.parse(sessionStorage.getItem(storageKeyRef.current) || '{}');
+              } catch {}
+              sessionStorage.setItem(
+                storageKeyRef.current,
+                JSON.stringify({
+                  ...previousState,
+                  page,
+                  perPage,
+                  scrollTop: event.currentTarget.scrollTop,
+                })
+              );
+            }}
+            className={`w-full overflow-auto h-auto min-h-[20rem] md:min-h-[30rem] max-h-[70vh] ${style.scroll} mb-4 rounded-lg`}
           >
-            <table className='table w-full h-full table-compact'>
+            <table
+              ref={tableRef}
+              onClick={(event) => {
+                const row = (event.target as HTMLElement).closest<HTMLTableRowElement>('tbody > tr');
+                if (!row?.dataset.rowId || !storageKeyRef.current) return;
+                let previousState = {};
+                try {
+                  previousState = JSON.parse(sessionStorage.getItem(storageKeyRef.current) || '{}');
+                } catch {}
+                sessionStorage.setItem(
+                  storageKeyRef.current,
+                  JSON.stringify({ ...previousState, selectedRow: row.dataset.rowId })
+                );
+              }}
+              className={`${style.responsiveTable} table h-full w-full table-compact`}
+            >
               <thead>
                 <tr>
                   {React.Children.toArray(
@@ -160,30 +264,35 @@ export const FirebaseDataTable = (props: Props) => {
             </table>
           </div>
 
-          {!props.disablePagination && <div className='flex justify-end items-center px-3'>
-            <div className='flex items-center mr-3'>
-              <p className='mr-2'>Numero de filas</p>
+          {!props.disablePagination && <div className='flex flex-col gap-3 px-1 pb-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:px-3'>
+            <div className='flex items-center justify-between sm:justify-start'>
+              <p className='mr-2 whitespace-nowrap'>Número de filas</p>
               <select
-                className='select select-sm'
-                onChange={(e) => setPerPage(parseInt(e.target.value))}
-                defaultValue={perPage}
+                aria-label='Número de filas por página'
+                className='select select-sm select-bordered'
+                onChange={(e) => {
+                  restoredScrollRef.current = 0;
+                  setPerPage(parseInt(e.target.value));
+                  setPage(1);
+                }}
+                value={perPage}
               >
                 <option value='10'> 10 </option>
-                <option value='15'> 15 </option>
-                <option value='20'> 20 </option>
-                <option value='40'> 40 </option>
+                <option value='25'> 25 </option>
+                <option value='50'> 50 </option>
+                <option value='100'> 100 </option>
               </select>
             </div>
 
-            <p className='mr-3 text-sm'>
+            <p className='text-center text-sm sm:mr-3'>
               <span className='mr-2'>{page * perPage - (perPage - 1)}</span>
               <span className='mr-2'>-</span>
-              <span className='mr-2'>{page * perPage}</span>
+              <span className='mr-2'>{Math.min(page * perPage, total)}</span>
               <span className='mr-2'>de </span>
-              <span>{Math.ceil(total / perPage)} </span>
+              <span>{total}</span>
             </p>
 
-            <div className='btn-group'>
+            <div className='btn-group justify-center'>
               <button
                 className='btn btn-sm bg-white border-blue-200 text-slate-900 font-bold hover:bg-blue-500 hover:border-white'
                 onClick={prevPage}
