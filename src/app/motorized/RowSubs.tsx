@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import { DateTime } from 'luxon';
 import {
   FaArrowAltCircleLeft,
@@ -407,7 +408,6 @@ export const RowSubs = ({
 }) => {
   const [loading, setLoading] = useState(false);
   const [showDetail, setShowDetail] = useState(false);
-  const [agencyId, setAgencyId] = useState('');
   const [phaseId, setPhaseId] = useState('');
   const [observationTarget, setObservationTarget] = useState<{
     key: RangerDocumentKey;
@@ -458,10 +458,7 @@ export const RowSubs = ({
   const canApprove =
     Boolean(uid) &&
     values.status === 'PENDING_REVIEW' &&
-    missingFields.length === 0 &&
     !hasPendingCorrections &&
-    Boolean(agencyId) &&
-    Boolean(phaseId) &&
     !loading &&
     !reviewingCorrection;
 
@@ -489,7 +486,6 @@ export const RowSubs = ({
       setLoading(true);
 
       const migrated = await subscribeMotorized(uid, {
-        agencyId,
         phaseId,
         percentage: Number(percentage || 30),
         rangerType,
@@ -497,7 +493,7 @@ export const RowSubs = ({
 
       if (!migrated) return;
 
-      toast.success('Ranger aprobado con éxito.');
+      toast.success('Cuenta activada. Consulta su estado de capacitación.');
       setShowDetail(false);
     } catch (error) {
       console.error(error);
@@ -584,7 +580,7 @@ export const RowSubs = ({
       <tr>
         <td>{values.profile?.dni}</td>
 
-        <td>{values.phone}</td>
+        <td>{values.phone}<br /><Link href={`/academia?uid=${encodeURIComponent(values.id || '')}`}><a className="text-sm text-blue-700 underline">Ver Academia Rangers</a></Link></td>
 
         <td>
           {values.profile?.name} {values.profile?.lastName}
@@ -763,7 +759,7 @@ export const RowSubs = ({
                       </li>
                     ))}
                     {missingFields.length > 0 && (
-                      <li>Faltan datos obligatorios: {missingFields.join(', ')}.</li>
+                      <li>Datos y documentos por revisar: {missingFields.join(', ')}.</li>
                     )}
                   </ul>
                 </div>
@@ -810,23 +806,9 @@ export const RowSubs = ({
                   Asignacion al aprobar
                 </h4>
                 <div className="grid gap-4 md:grid-cols-5">
-                  <label className="block">
-                    <span className="mb-1 block text-xs font-bold uppercase text-slate-500">
-                      Agencia
-                    </span>
-                    <select
-                      value={agencyId}
-                      onChange={(event) => setAgencyId(event.target.value)}
-                      className="select select-bordered w-full"
-                    >
-                      <option value="">Seleccionar</option>
-                      {agencies.map((agency) => (
-                        <option key={agency.id} value={agency.id}>
-                          {agency.nombre}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <p className="text-sm text-slate-600">
+                    La incorporación a agencia se confirma tras su capacitación voluntaria.
+                  </p>
 
                   <label className="block">
                     <span className="mb-1 block text-xs font-bold uppercase text-slate-500">
@@ -839,7 +821,7 @@ export const RowSubs = ({
                     >
                       <option value="">Seleccionar</option>
                       {phases.map((phase) => (
-                        <option key={phase.id} value={phase.id}>
+                        <option key={String(phase.id).trim()} value={String(phase.id).trim()}>
                           {phase.name}
                         </option>
                       ))}

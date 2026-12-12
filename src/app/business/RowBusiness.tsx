@@ -32,6 +32,7 @@ export const RowBusiness = ({ values }: { values: Business }) => {
                      />
                 </td>
                 <td className=''>
+                    <Link href={`/empresas/${values.id}/accesos`}><a className='btn btn-secondary btn-sm mr-3'>Accesos</a></Link>
                     <Link href={`empresas/${values.id}/tiendas`}>
                         <button className='btn btn-primary btn-sm mr-3' >
                             Tiendas

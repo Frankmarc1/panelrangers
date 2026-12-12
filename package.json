@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node tests/motorized/approveSubscriptionData.test.js"
+    "test": "node tests/motorized/approveSubscriptionData.test.js && node --test tests/firebaseDataTable.test.js tests/squareCrop.test.js tests/cotizadorPro.test.js",
+    "test:business": "firebase emulators:exec --only auth,firestore --project demo-business-access \"node --test tests/business/rules.test.js tests/business/backend.test.js\""
   },
   "dependencies": {
     "@fortawesome/fontawesome-svg-core": "^6.2.0",
@@ -40,6 +41,7 @@
     "yup": "^0.32.11"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^2.0.7",
     "@tsndr/cloudflare-worker-jwt": "^2.0.1",
     "@types/js-cookie": "^3.0.2",
     "@types/luxon": "^3.0.0",

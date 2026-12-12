@@ -2,6 +2,7 @@ import { faPlus, faTable } from '@fortawesome/free-solid-svg-icons';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 
 import { Wrapper } from '@googlemaps/react-wrapper';
+import { googleMapsApiKey } from '../../../firebase/maps';
 import { GeoPoint } from 'firebase/firestore';
 import { MouseEventHandler, useEffect, useState } from 'react';
 
@@ -101,7 +102,7 @@ export const Areas = (): JSX.Element => {
 
       <div className='grid grid-cols-12 w-full gap-4'>
         <div className={showList ? 'grid col-span-8' : '  col-span-12'}>
-          <Wrapper apiKey='AIzaSyBz1qBkGOSE-aLC27FTsnmT9mFwy64xBxE'>
+          <Wrapper apiKey={googleMapsApiKey}>
             <Map
               onClick={onClick}
               style={{

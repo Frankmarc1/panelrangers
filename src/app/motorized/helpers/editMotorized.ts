@@ -1,123 +1,50 @@
-import {
-  doc,
-  getDoc,
-  serverTimestamp,
-  updateDoc,
-  DocumentData,
-  DocumentReference,
-} from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import toast from 'react-hot-toast';
-
 import { db_client, storage_client } from '../../../firebase/client';
-import { MotorizedFields } from '../../../pages/motorizados/[idMotorized]/editar';
-import { Motorized } from '../../../types/motorized';
-import { normalizePeruPhoneForSearch } from '../../../utils/phone';
+import type { MotorizedFields } from '../../../pages/motorizados/[idMotorized]/editar';
+import type { Motorized } from '../../../types/motorized';
 
-export const editMotorized = async (
-  motorized: MotorizedFields,
-  uid: string,
-  initialValues: Motorized
-) => {
+export const editMotorized = async (motorized: MotorizedFields, initialValues: Motorized) => {
   try {
     if (!initialValues.id) {
       toast.error('No se encontró el ID del motorizado.');
       return;
     }
-
-    let referenceAgency: DocumentReference<DocumentData> | null =
-      initialValues.reference_agencia ?? null;
-
-    let referencePhase: DocumentReference<DocumentData> | null =
-      initialValues.reference_fase ?? null;
-
+    const operationId = crypto.randomUUID();
     let photo = initialValues.profile?.img ?? '';
-
-    const currentAgencyId = initialValues.reference_agencia?.id ?? '';
-    const currentPhaseId = initialValues.reference_fase?.id ?? '';
-
-    const newAgencyId = motorized.agency ?? '';
-    const newPhaseId = motorized.phase ?? '';
-
-    if (newAgencyId && newAgencyId !== currentAgencyId) {
-      const docRef = doc(db_client, 'empresas_agencia', newAgencyId);
-      const snap = await getDoc(docRef);
-
-      if (!snap.exists()) {
-        toast.error('La agencia seleccionada no existe.');
-        return;
-      }
-
-      referenceAgency = docRef;
+    if (motorized.photo?.[0]) {
+      // A failed metadata transaction leaves the previous photograph intact.
+      const photoRef = ref(storage_client, `users_motorizados/${initialValues.id}/fotos/${operationId}`);
+      await uploadBytes(photoRef, motorized.photo[0]);
+      photo = await getDownloadURL(photoRef);
     }
-
-    if (!newAgencyId) {
-      referenceAgency = null;
-    }
-
-    if (newPhaseId && newPhaseId !== currentPhaseId) {
-      const docRef = doc(db_client, 'fases', newPhaseId);
-      const snap = await getDoc(docRef);
-
-      if (!snap.exists()) {
-        toast.error('La fase seleccionada no existe.');
-        return;
-      }
-
-      referencePhase = docRef;
-    }
-
-    if (!newPhaseId) {
-      referencePhase = null;
-    }
-
-    if (motorized.photo instanceof FileList && motorized.photo.length > 0) {
-      const storageRef = ref(
-        storage_client,
-        `users_motorizados/${initialValues.id}/fotos/${initialValues.id}`
-      );
-
-      await uploadBytes(storageRef, motorized.photo[0]);
-
-      photo = await getDownloadURL(storageRef);
-    }
-
-    const cleanPhone = motorized.phone.trim();
-
-    const data = {
-      movilidad: {
+    const update = httpsCallable(getFunctions(db_client.app, 'us-central1'), 'updateRangerAcademyConfiguration');
+    await update({
+      uid: initialValues.id,
+      operationId,
+      agencyId: motorized.agency || null,
+      phaseId: motorized.phase || null,
+      percentage: Number(motorized.percent || 0),
+      contractType: motorized.type_contract,
+      phone: motorized.phone.trim(),
+      recordEditorAsMaster: true,
+      profilePatch: {
+        dni: motorized.dni.trim(),
+        lastName: motorized.lastName.toUpperCase().trim(),
+        name: motorized.name.toUpperCase().trim(),
+        img: photo,
+      },
+      mobilityPatch: {
         color: motorized.color.trim(),
         expiracionBrevete: motorized.date_exp_license,
         expiracionSoat: motorized.date_exp_soat,
         marca: motorized.brand.trim(),
         placa: motorized.license_plate.trim(),
-        reference_tipo: doc(db_client, 'tipo_movilidad', 'MOTOCICLETA'),
       },
-
-      reference_master: doc(db_client, 'rangers_masters', uid),
-      reference_fase: referencePhase,
-      reference_agencia: referenceAgency,
-
-      phone: cleanPhone,
-      phoneSearch: normalizePeruPhoneForSearch(cleanPhone),
-
-      'profile.dni': motorized.dni.trim(),
-      'profile.lastName': motorized.lastName.toUpperCase().trim(),
-      'profile.name': motorized.name.toUpperCase().trim(),
-      'profile.img': photo,
-
-      timeUpdate: serverTimestamp(),
-      tipo_ranger: motorized.type_contract,
-      porcentaje: Number(motorized.percent || 0),
-    };
-
-    const docSnap = doc(db_client, 'users_motorizados', initialValues.id);
-
-    await updateDoc(docSnap, data);
-
+    });
     toast.success('Actualizado correctamente.');
-  } catch (err) {
-    console.error(err);
-    toast.error('Error en el servidor.');
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'No se pudo actualizar la configuración.');
   }
 };

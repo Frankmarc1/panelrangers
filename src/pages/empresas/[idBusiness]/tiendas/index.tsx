@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   doc,
@@ -8,19 +8,20 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  updateDoc,
   UpdateData,
   where,
   writeBatch,
 } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { useRouter } from 'next/router';
+import Link from 'next/link';
 import Swal from 'sweetalert2';
 import { toast } from 'react-toastify';
 import { getAuth, sendPasswordResetEmail } from 'firebase/auth';
 import { Dashboard } from '../../../../layout/Dashboard/Dashboard';
 import { db_client } from '../../../../firebase/client';
 import { RowStores } from '../../../../app/business/stores/RowStores';
+import { CotizadorProControl } from '../../../../app/business/stores/CotizadorProControl';
 import { FirebaseDataTable } from '../../../../components/FirebaseDataTable/FirebaseDataTable';
 import { Commerce } from '../../../../types/comerce';
 
@@ -172,9 +173,11 @@ function normalizeTypes(types: any[]): any[] {
 
 const Business = (): JSX.Element => {
   const router = useRouter();
-  const { idBusiness } = router.query;
+  const { idBusiness, shopId: shopIdQuery } = router.query;
 
   const idBusinessValue = typeof idBusiness === 'string' ? idBusiness : '';
+  const shopIdQueryValue = typeof shopIdQuery === 'string' ? shopIdQuery : '';
+  const cotizadorSectionRef = useRef<HTMLDivElement>(null);
 
   const [empresaAccounts, setEmpresaAccounts] = useState<EmpresaAccountOption[]>([]);
   const [loadingEmpresaAccounts, setLoadingEmpresaAccounts] = useState(false);
@@ -367,6 +370,18 @@ const Business = (): JSX.Element => {
         });
 
         setCommerce(commerceData);
+        setSelectedStoreId((current) => {
+          if (shopIdQueryValue && commerceData.some((item) => item.id === shopIdQueryValue)) {
+            return shopIdQueryValue;
+          }
+          if (current && commerceData.some((item) => item.id === current)) {
+            return current;
+          }
+          if (commerceData.length === 1) {
+            return commerceData[0].id;
+          }
+          return current;
+        });
       } catch (error) {
         console.error('LOAD_COMMERCE_ERROR:', error);
         toast.error('No se pudieron cargar los comercios.');
@@ -382,7 +397,39 @@ const Business = (): JSX.Element => {
     return () => {
       active = false;
     };
-  }, [idBusinessValue]);
+  }, [idBusinessValue, shopIdQueryValue]);
+
+  const handleSelectCotizadorStore = useCallback((storeId: string) => {
+    setSelectedStoreId(storeId);
+    window.requestAnimationFrame(() => {
+      cotizadorSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+  }, []);
+
+  const tableHeaders = useMemo(
+    () => [
+      ` `,
+      'Imagen',
+      'Agencia Ranger',
+      'Nombre',
+      'Verificación',
+      'Atención',
+      'Cotizador Pro',
+      'ACCIONES',
+    ],
+    []
+  );
+
+  const storeRowProps = useMemo(
+    () => ({
+      onSelectCotizador: handleSelectCotizadorStore,
+      selectedCotizadorStoreId: selectedStoreId,
+    }),
+    [handleSelectCotizadorStore, selectedStoreId]
+  );
 
   const sendPasswordAccessEmail = async (
   email: string
@@ -694,17 +741,17 @@ if (effectiveAccessMethod === 'PASSWORD') {
 
     const result = await Swal.fire({
       icon: 'question',
-      title: '¿Asignar agencia al comercio?',
+      title: '¿Asignar agencia a la sucursal?',
       html: `
         <div style="text-align:left">
           <p><b>Comercio:</b> ${escapeHtml(storeName)}</p>
           <p><b>Agencia:</b> ${escapeHtml(agencyName)}</p>
           <br/>
-          <p>Esta agencia será usada luego para enviar notificaciones VeryMaster según el origen del pedido VeryGo.</p>
+          <p>Se vinculará el restaurante de la agencia para registrar pedidos manuales y se guardará la asignación logística.</p>
         </div>
       `,
       showCancelButton: true,
-      confirmButtonText: 'Asignar agencia',
+      confirmButtonText: 'Asignar y vincular',
       cancelButtonText: 'Cancelar',
       confirmButtonColor: '#4f46e5',
     });
@@ -714,20 +761,16 @@ if (effectiveAccessMethod === 'PASSWORD') {
     try {
       setAssigningAgency(true);
 
-      const storeRef = doc(
-        db_client,
-        `empresas/${idBusinessValue}/comercios/${selectedStoreId}`
-      );
-
-      const agencyRef = doc(db_client, 'empresas_agencia', selectedAgencyId);
-
-      await updateDoc(storeRef, {
-        referenceAgencia: agencyRef,
+      const assign = httpsCallable<
+        { companyId: string; shopId: string; agencyId: string },
+        { agencyId: string; agencyName: string; restaurantId: string; created: boolean }
+      >(getFunctions(undefined, 'us-central1'), 'assignBusinessAgencyRestaurant');
+      const { data } = await assign({
+        companyId: idBusinessValue,
+        shopId: selectedStoreId,
         agencyId: selectedAgencyId,
-        agencyName,
-        agencyAssignedAt: serverTimestamp(),
-        agencyAssignedBySource: 'RANGERS_PANEL',
       });
+      const agencyRef = doc(db_client, 'empresas_agencia', data.agencyId);
 
       setCommerce((current) =>
         current.map((item) =>
@@ -735,17 +778,19 @@ if (effectiveAccessMethod === 'PASSWORD') {
             ? {
                 ...item,
                 referenceAgencia: agencyRef,
-                agencyId: selectedAgencyId,
-                agencyName,
+                agencyId: data.agencyId,
+                agencyName: data.agencyName,
+                agencyDisplayName: data.agencyName,
+                empresa_agencia_ref: doc(agencyRef, 'agencia_empresas', data.restaurantId),
               }
             : item
         )
       );
 
-      toast.success('Agencia asignada correctamente al comercio.');
+      toast.success(data.created ? 'Agencia asignada y restaurante creado.' : 'Agencia asignada y restaurante vinculado.');
     } catch (error) {
       console.error('ASSIGN_AGENCY_TO_STORE_ERROR:', error);
-      toast.error('No se pudo asignar la agencia al comercio.');
+      toast.error(error instanceof Error ? error.message : 'No se pudo asignar la agencia a la sucursal.');
     } finally {
       setAssigningAgency(false);
     }
@@ -906,6 +951,7 @@ if (effectiveAccessMethod === 'PASSWORD') {
   return (
     <Dashboard>
       <div className="space-y-5">
+        <Link href={`/empresas/${idBusinessValue}/accesos`}><a className="btn btn-primary">Dueño, acceso móvil y vínculo de restaurante</a></Link>
         <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-100 bg-gradient-to-r from-slate-950 via-slate-900 to-slate-800 px-5 py-5 text-white">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1147,7 +1193,7 @@ if (effectiveAccessMethod === 'PASSWORD') {
               </p>
 
               <h3 className="text-lg font-black text-slate-800">
-                Agencia Ranger y productos
+                Agencia y productos
               </h3>
             </div>
 
@@ -1203,9 +1249,7 @@ if (effectiveAccessMethod === 'PASSWORD') {
             >
               {assigningAgency
                 ? 'Asignando agencia...'
-                : selectedStore?.agencyId
-                  ? 'Actualizar agencia'
-                  : 'Asignar agencia'}
+                : 'Asignar agencia y vincular'}
             </button>
 
             <button
@@ -1219,20 +1263,44 @@ if (effectiveAccessMethod === 'PASSWORD') {
                 : 'Adaptar productos'}
             </button>
           </div>
+          {selectedStore && (
+            <div className="mt-4 space-y-2 text-sm text-slate-600">
+              <p>
+                Los pedidos manuales requieren un restaurante activo en la agencia del motorizado o del coordinador.
+              </p>
+              <p>
+                {selectedStore.empresa_agencia_ref
+                  ? `Restaurante vinculado${selectedStore.agencyDisplayName ? ` en ${selectedStore.agencyDisplayName}` : ''}.`
+                  : 'Esta sucursal aún no tiene un restaurante de agencia vinculado.'}
+              </p>
+              {selectedAgency && (
+                <Link href={`/agencias/${selectedAgency.id}/agentes`}>
+                  <a className="link link-primary">Abrir restaurantes de {getAgencyName(selectedAgency)}</a>
+                </Link>
+              )}
+            </div>
+          )}
         </section>
+
+        <div ref={cotizadorSectionRef}>
+          {selectedStoreId ? (
+            <CotizadorProControl
+              key={`${idBusinessValue}/${selectedStoreId}`}
+              companyId={idBusinessValue}
+              shopId={selectedStoreId}
+            />
+          ) : (
+            <section className="rounded-[24px] border border-dashed border-slate-300 bg-white/80 p-5 text-sm font-semibold text-slate-600">
+              Selecciona un comercio arriba o haz clic en <span className="font-bold text-slate-800">Gestionar Cotizador</span> en la tabla para configurar <span className="font-bold text-slate-800">Cotizador Pro</span> y <span className="font-bold text-slate-800">Pagaré después</span>.
+            </section>
+          )}
+        </div>
 
         {storesQuery && (
           <FirebaseDataTable
-            headers={[
-              ` `,
-              'Imagen',
-              'Agencia Ranger',
-              'Nombre',
-              'Verificación',
-              'Atención',
-              'ACCIONES',
-            ]}
+            headers={tableHeaders}
             RowComponent={RowStores}
+            rowProps={storeRowProps}
             qi={storesQuery}
           />
         )}

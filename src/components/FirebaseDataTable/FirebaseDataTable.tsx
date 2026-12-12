@@ -30,6 +30,7 @@ interface Props {
   dataSorter?: (a: any, b: any) => number;
   emptyMessage?: string;
   disablePagination?: boolean;
+  refreshTotalKey?: number;
 }
 
 export const FirebaseDataTable = (props: Props) => {
@@ -103,14 +104,19 @@ export const FirebaseDataTable = (props: Props) => {
       fecthData
     );
 
-    if (!props.disablePagination) {
-      getDocs(props.qi).then((snap) => setTotal(snap.size));
-    }
-
     return () => {
       unSubscribe();
     };
   }, [props.qi, perPage, page, fecthData, props.disablePagination, stateReady]);
+
+  useEffect(() => {
+    if (!stateReady || props.disablePagination) return;
+    let current = true;
+    getDocs(props.qi).then(snap => { if (current) setTotal(snap.size); }).catch(() => {
+      // The live rows remain available if the separate count request fails.
+    });
+    return () => { current = false; };
+  }, [props.qi, props.disablePagination, props.refreshTotalKey, stateReady]);
 
   useEffect(() => {
     const rows = tableRef.current?.querySelectorAll<HTMLTableRowElement>(
@@ -144,6 +150,9 @@ export const FirebaseDataTable = (props: Props) => {
 
   useEffect(() => {
     if (loading || !scrollContainerRef.current || !storageKeyRef.current) return;
+    const container = scrollContainerRef.current;
+    let cancelled = false;
+    let secondFrame = 0;
 
     let saved: { scrollTop?: number; selectedRow?: string } = {};
     try {
@@ -151,6 +160,8 @@ export const FirebaseDataTable = (props: Props) => {
     } catch {}
 
     const restorePosition = () => {
+      // A live update can replace the table with its spinner before this runs.
+      if (cancelled || scrollContainerRef.current !== container) return;
       if (saved.selectedRow) {
         const rows = tableRef.current?.querySelectorAll<HTMLTableRowElement>('tbody > tr');
         const selectedRow = Array.from(rows || []).find(
@@ -161,20 +172,22 @@ export const FirebaseDataTable = (props: Props) => {
           return;
         }
       }
-      scrollContainerRef.current!.scrollTop = Number(saved.scrollTop || restoredScrollRef.current || 0);
+      container.scrollTop = Number(saved.scrollTop || restoredScrollRef.current || 0);
     };
 
     const firstFrame = window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(restorePosition);
+      secondFrame = window.requestAnimationFrame(restorePosition);
     });
     const delayedRestore = window.setTimeout(restorePosition, 350);
     restoredScrollRef.current = 0;
 
     return () => {
+      cancelled = true;
       window.cancelAnimationFrame(firstFrame);
+      window.cancelAnimationFrame(secondFrame);
       window.clearTimeout(delayedRestore);
     };
-  }, [loading, data]);
+  }, [loading]);
 
   const nextPage = () => {
     restoredScrollRef.current = 0;

@@ -23,17 +23,35 @@ export interface Commerce {
   nombre: string;
   phone: string;
   referenceEmpresa: DocumentReference;
+  empresa_agencia_ref?: DocumentReference;
+  agencyDisplayName?: string;
+  veryGo?: { status: 'pending' | 'active'; activatedBy?: string; activatedAt?: Timestamp };
   referenceAgencia?: DocumentReference;
   agencyId?: string;
   agencyName?: string;
   agencyAssignedAt?: Timestamp;
-  agencyAssignedBySource?: 'RANGERS_PANEL';
+  agencyAssignedBySource?: 'RANGERS_PANEL' | 'RANGERS_ADMIN';
   score: number;
   sectorEconomico: DocumentReference;
   status: boolean;
   timeUp: Timestamp;
   typeBussines: 'ALIADO' | 'COLABORADOR';
   views?: number;
+  cotizadorIlimitadoHabilitado?: boolean;
+  cotizadorConsultasSinEntrega?: number;
+  cotizadorBloqueado?: boolean;
+  cotizadorUltimaConsultaAt?: Timestamp;
+  cotizadorActivadoAt?: Timestamp;
+  cotizadorActivadoPorUid?: string;
+  pagosAcumuladosHabilitado?: boolean;
+  pagosAcumuladosSolicitudEstado?: 'PENDIENTE' | 'APROBADO' | 'RECHAZADO' | 'INACTIVO' | string;
+  pagosAcumuladosSolicitadoAt?: Timestamp;
+  pagosAcumuladosSolicitadoPorUid?: string;
+  pagosAcumuladosSolicitadoPorNombre?: string;
+  pagosAcumuladosActualizadoAt?: Timestamp;
+  pagosAcumuladosActualizadoPorUid?: string;
+  pagosAcumuladosActualizadoPorNombre?: string;
+  pagosAcumuladosMotivoRechazo?: string | null;
 }
   
 

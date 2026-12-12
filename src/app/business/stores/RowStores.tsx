@@ -10,10 +10,16 @@ import { checkingCommerce } from '../../../components/Helpers/chekingComerce';
 import { Store } from '../../../types/store';
 
 import { CloneStore } from './CloneStore';
+import { CotizadorStatusBadges } from './CotizadorProControl';
 
 type StoreWithAgency = Store & {
   agencyId?: string;
   agencyName?: string;
+};
+
+type RowStoresProps = {
+  onSelectCotizador?: (storeId: string) => void;
+  selectedCotizadorStoreId?: string;
 };
 
 function getString(value: unknown): string {
@@ -22,8 +28,10 @@ function getString(value: unknown): string {
 
 export const RowStores = ({
   values,
+  props,
 }: {
   values: StoreWithAgency;
+  props?: RowStoresProps;
 }): JSX.Element => {
   const [loading, setLoading] = useState(false);
   const [loading2, setLoading2] = useState<boolean>(false);
@@ -141,6 +149,27 @@ export const RowStores = ({
               />
             )}
           </label>
+        </td>
+
+        <td>
+          <div className="flex flex-col items-start gap-2">
+            <CotizadorStatusBadges store={values} compact />
+            {props?.onSelectCotizador && (
+              <button
+                type="button"
+                className={`btn btn-xs ${
+                  props.selectedCotizadorStoreId === values.id
+                    ? 'btn-primary'
+                    : 'btn-outline btn-primary'
+                }`}
+                onClick={() => props.onSelectCotizador?.(values.id)}
+              >
+                {props.selectedCotizadorStoreId === values.id
+                  ? 'Editando Cotizador'
+                  : 'Gestionar Cotizador'}
+              </button>
+            )}
+          </div>
         </td>
 
         <td>

@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 
 import { editMotorized } from '../../../app/motorized/helpers/editMotorized';
 import { RangerProfileAccessCard } from '../../../app/motorized/components/RangerProfileAccessCard';
+import { AcademyAdminPanel } from '../../../app/motorized/components/AcademyAdminPanel';
 import { FloatingInput } from '../../../components/Inputs/FloatingInput';
 import { db_client } from '../../../firebase/client';
 import { Dashboard } from '../../../layout/Dashboard/Dashboard';
@@ -54,9 +55,10 @@ export const getServerSideProps: GetServerSideProps<Props, Params> = async (
     };
   }
 
-  const phases = (await getDocs(collection(db_client, 'fases'))).docs.map(
-    (item) => item.data()
-  ) as Phase[];
+  const phases = (await getDocs(collection(db_client, 'fases'))).docs.map((item) => {
+    const data = item.data() as Phase;
+    return { ...data, id: String(data.id || item.id).trim() };
+  }) as Phase[];
 
   const agencies = (
     await getDocs(collection(db_client, 'empresas_agencia'))
@@ -141,6 +143,7 @@ const EditMotorized = ({
       </Head>
 
       <section>
+        <AcademyAdminPanel uid={rangerId} />
         <RangerProfileAccessCard
           rangerId={rangerId}
           ranger={motorized}
@@ -156,7 +159,6 @@ const EditMotorized = ({
 
                   await editMotorized(
                     data,
-                    'NB68AOkbkoNuQamclUuVuU5bVHG2',
                     motorized
                   );
                 } finally {
@@ -267,7 +269,7 @@ const EditMotorized = ({
 
                     {React.Children.toArray(
                       phases.map((phase) => (
-                        <option value={phase.id}>{phase.name}</option>
+                        <option key={String(phase.id).trim()} value={String(phase.id).trim()}>{phase.name}</option>
                       ))
                     )}
                   </select>

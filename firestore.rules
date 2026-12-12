@@ -3,6 +3,104 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    function isPanelAdmin() {
+      let ranger = /databases/$(database)/documents/rangers_masters/$(request.auth.uid);
+      return isVeryAdmin() || (signedIn() && exists(ranger)
+        && get(ranger).data.get("status", true) == true && get(ranger).data.get("activo", true) == true
+        && get(get(ranger).data.reference_rol).data.name == "admin");
+    }
+    function publicViewer() {
+      return !signedIn() || !exists(empresaAccountPath());
+    }
+    function mobileOwner(companyId) {
+      let a = get(empresaAccountPath()).data;
+      let ownership = /databases/$(database)/documents/businessOwnership/$(companyId)/owners/$(request.auth.uid);
+      return isEmpresaOfCompany(companyId) && a.get("mobileAccess", {}).get("enabled", false) == true
+        && a.mobileAccess.companyId == companyId && exists(ownership) && get(ownership).data.active == true;
+    }
+    function portalCompany(companyId) {
+      let ownership = /databases/$(database)/documents/businessOwnership/$(companyId)/owners/$(request.auth.uid);
+      return isEmpresaOfCompany(companyId) && (!exists(ownership) || mobileOwner(companyId));
+    }
+    function branchTeam(companyId, shopId) {
+      let a = get(empresaAccountPath()).data;
+      return signedIn() && a.status == true && a.typeUser == "comercio" && a.roleName == "pedidos"
+        && a.companyId == companyId && a.shopId == shopId
+        && a.referenceProfile == /databases/$(database)/documents/empresas/$(companyId)/comercios/$(shopId);
+    }
+    function storeOperator(companyId, shopId) {
+      let store = get(/databases/$(database)/documents/empresas/$(companyId)/comercios/$(shopId)).data;
+      return branchTeam(companyId, shopId) || (mobileOwner(companyId) && store.status == true && store.veryGo.status == "active"
+        && get(/databases/$(database)/documents/empresas/$(companyId)).data.status == true);
+    }
+    function safeStoreMaps() {
+      return request.resource.data.get("storeFlow", {}).diff(resource.data.get("storeFlow", {})).affectedKeys()
+          .hasOnly(["acceptedAt", "preparingAt", "readyAt", "lastActionAt"])
+        && request.resource.data.get("storeBell", {}).diff(resource.data.get("storeBell", {})).affectedKeys()
+          .hasOnly(["active", "resolvedAt", "resolvedBy", "resolvedMessage", "acknowledgedAt", "acknowledgedBy"])
+        && request.resource.data.get("rangerFlow", {}).diff(resource.data.get("rangerFlow", {})).affectedKeys()
+          .hasOnly(["storeMarkedReadyAt", "storeReadyNotified", "pickupData", "pickupDataConfirmedAt"]);
+    }
+    function safePickup(companyId, shopId) {
+      let store = get(/databases/$(database)/documents/empresas/$(companyId)/comercios/$(shopId)).data;
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return !changed.hasAny(["pickupData", "pickupLatitude", "pickupLongitude"])
+        || (request.resource.data.pickupLatitude == resource.data.get("pickupLatitude", store.address.location.latitude())
+          && request.resource.data.pickupLongitude == resource.data.get("pickupLongitude", store.address.location.longitude())
+          && request.resource.data.pickupData.type == "STORE"
+          && request.resource.data.pickupData.location.lat == request.resource.data.pickupLatitude
+          && request.resource.data.pickupData.location.lng == request.resource.data.pickupLongitude);
+    }
+    function notDispatched() {
+      return resource.data.get("dispatchStatus", "NO_ENVIADO") == "NO_ENVIADO"
+        && resource.data.get("lockedByRanger", false) != true
+        && resource.data.get("rangerFlow", {}).get("sentToRanger", false) != true;
+    }
+    function validStoreOrderTransition(companyId, shopId) {
+      let old = resource.data.get("status", "");
+      let next = request.resource.data.get("status", "");
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "status", "updated_at", "updatedAt", "statusHistory", "storeFlow", "storeBell", "rangerFlow", "cancelledAt", "cancelledBy",
+          "pickupData", "pickupName", "pickupPhone", "pickupAddress", "pickupReference", "pickupType", "pickupLatitude", "pickupLongitude", "timePreparation", "millisTienda"])
+        && safeStoreMaps() && safePickup(companyId, shopId)
+        && ((old == "NUEVO" && next == "ACEPTADO_RESTAURANTE" && notDispatched())
+          || (old == "ACEPTADO_RESTAURANTE" && next == "PREPARANDO")
+          || (old == "PREPARANDO" && next == "LISTO")
+          || (old in ["NUEVO", "ACEPTADO_RESTAURANTE"] && next == "CANCELADO" && notDispatched())
+          || (old in ["PENDIENTE", "PAGADO", "REGISTRADO"] && next == "TIENDA")
+          || (old == "TIENDA" && next == "LISTO"));
+    }
+    function validStoreDispatch(companyId, shopId) {
+      let flow = request.resource.data.rangerFlow;
+      return notDispatched() && resource.data.status in ["ACEPTADO_RESTAURANTE", "PREPARANDO", "LISTO"]
+        && resource.data.get("agencyId", "") != ""
+        && request.resource.data.dispatchStatus == "ENVIADO_A_RANGER"
+        && request.resource.data.fulfillmentOwner == "RANGER" && request.resource.data.lockedByRanger == true
+        && request.resource.data.dispatchChannel == "RANGER_APP"
+        && flow.sentToRanger == true && flow.readyInMinutes is int && flow.readyInMinutes >= 5 && flow.readyInMinutes <= 90
+        && flow.storeEstimatedReadyMinutes == flow.readyInMinutes && flow.companyStatus == "PENDING" && flow.assignmentStatus == "NONE"
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["dispatchStatus", "fulfillmentOwner", "lockedByRanger", "dispatchChannel",
+          "rangerFlow", "updated_at", "updatedAt", "statusHistory", "pickupData", "pickupName", "pickupPhone", "pickupAddress", "pickupReference", "pickupType", "pickupLatitude", "pickupLongitude"])
+        && flow.diff(resource.data.get("rangerFlow", {})).affectedKeys().hasOnly(["sentToRanger", "sentToRangerAt", "readyInMinutes", "storeEstimatedReadyMinutes", "estimatedReadyAt", "companyStatus", "assignmentStatus", "pickupData", "pickupDataConfirmedAt"])
+        && safePickup(companyId, shopId);
+    }
+    function validBellAcknowledgement() {
+      return resource.data.storeBell.active == true && request.resource.data.storeBell.active == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["storeBell", "updatedAt"])
+        && request.resource.data.storeBell.diff(resource.data.storeBell).affectedKeys().hasOnly(["active", "acknowledgedAt", "acknowledgedBy", "resolvedAt", "resolvedBy"])
+        && request.resource.data.storeBell.acknowledgedBy == "RESTAURANT_APP";
+    }
+    function agencyOperator(agencyId) {
+      let ranger = /databases/$(database)/documents/users_motorizados/$(request.auth.uid);
+      return signedIn() && exists(ranger) && get(ranger).data.get("activo", true) == true
+        && get(ranger).data.reference_agencia == /databases/$(database)/documents/empresas_agencia/$(agencyId);
+    }
+    match /businessOwnership/{companyId}/owners/{uid} {
+      allow read: if isPanelAdmin() || (signedIn() && request.auth.uid == uid);
+      allow write: if false;
+    }
+    match /businessAudit/{id} { allow read: if isPanelAdmin(); allow write: if false; }
+
     function signedIn() {
       return request.auth != null;
     }
@@ -45,6 +143,112 @@ service cloud.firestore {
       return isVeryAdmin() || isVeryMasterJefe();
     }
 
+    function canManageCotizador() {
+      return signedIn() && exists(veryMasterPath()) && hasCotizadorManagerAccount();
+    }
+
+    function hasCotizadorManagerAccount() {
+      let account = get(veryMasterPath()).data;
+      return account.get("status", false) == true
+        && (account.get("typeUser", "") in ["VERY_ADMIN", "jefe"]
+          || account.get("role", null) == /databases/$(database)/documents/roles/Cvp7Kt1sTBcilt4boJxB);
+    }
+
+    function deferredPaymentRequestKeys() {
+      return [
+        "pagosAcumuladosSolicitud",
+        "pagosAcumuladosSolicitadoAt",
+        "pagosAcumuladosSolicitadoPorUid",
+        "pagosAcumuladosSolicitadoPorNombre",
+        "pagosAcumuladosRestauranteRef",
+        "pagosAcumuladosVinculadoAt"
+      ];
+    }
+
+    function validDeferredPaymentDetails(shop, data) {
+      let details = data.get("pagosAcumuladosSolicitud", null);
+      return details is map
+        && details.keys().hasOnly(["agenciaId", "restauranteId", "frecuencia", "diaSemanal", "terminosAceptados", "versionTerminos"])
+        && details.agenciaId == "Xqt6r8r6CWOqSj5CMeaO"
+        && details.restauranteId is string && details.restauranteId.matches("^[^/]+$")
+        && details.terminosAceptados == true && details.versionTerminos == 2
+        && ((details.frecuencia == "SEMANAL" && details.get("diaSemanal", null) in ["MIERCOLES", "JUEVES"])
+          || (details.frecuencia in ["DIARIO", "MENSUAL"] && details.get("diaSemanal", null) == null))
+        && validDeferredPaymentAgency(shop, data, details.restauranteId);
+    }
+
+    function validDeferredPaymentAgency(shop, data, restaurantId) {
+      let agency = /databases/$(database)/documents/empresas_agencia/Xqt6r8r6CWOqSj5CMeaO;
+      let restaurant = /databases/$(database)/documents/empresas_agencia/Xqt6r8r6CWOqSj5CMeaO/agencia_empresas/$(restaurantId);
+      let linkedRestaurant = getAfter(restaurant).data;
+      return data.get("pagosAcumuladosRestauranteRef", null) == restaurant
+        && data.get("pagosAcumuladosVinculadoAt", null) is timestamp
+        && existsAfter(agency) && linkedRestaurant != null
+        && linkedRestaurant.get("comercio_ref", null) == shop
+        && linkedRestaurant.get("estado", true) != false
+        && linkedRestaurant.get("eliminado", false) != true;
+    }
+
+    function cotizadorAdminOnlyKeys() {
+      return [
+        "pagosAcumuladosHabilitado",
+        "pagosAcumuladosSolicitudEstado",
+        "pagosAcumuladosActualizadoAt",
+        "pagosAcumuladosActualizadoPorUid",
+        "pagosAcumuladosActualizadoPorNombre",
+        "pagosAcumuladosMotivoRechazo",
+        "cotizadorIlimitadoHabilitado",
+        "cotizadorActivadoAt",
+        "cotizadorActivadoPorUid"
+      ];
+    }
+
+    function cotizadorManageableKeys() {
+      return cotizadorAdminOnlyKeys().concat([
+        "cotizadorBloqueado",
+        "cotizadorConsultasSinEntrega"
+      ]);
+    }
+
+    function validDeferredPaymentChange(companyId, shopId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      let shop = /databases/$(database)/documents/empresas/$(companyId)/comercios/$(shopId);
+      return !changed.hasAny(["pagosAcumuladosHabilitado", "pagosAcumuladosSolicitudEstado"])
+        || data.get("pagosAcumuladosHabilitado", false) in [null, false]
+        || (data.pagosAcumuladosHabilitado == true && validDeferredPaymentDetails(shop, data));
+    }
+
+    function validRestaurantCotizadorMutation(changed) {
+      return (!changed.hasAny(["cotizadorBloqueado"])
+          || request.resource.data.cotizadorBloqueado == true
+          || (request.resource.data.cotizadorBloqueado == false
+            && changed.hasAny(["cotizadorConsultasSinEntrega"])
+            && resource.data.get("cotizadorBloqueado", false) != true
+            && request.resource.data.get("cotizadorConsultasSinEntrega", 0) < 10))
+        && (!changed.hasAny(["cotizadorConsultasSinEntrega"])
+          || (request.resource.data.cotizadorConsultasSinEntrega is int
+            && request.resource.data.cotizadorConsultasSinEntrega > resource.data.get("cotizadorConsultasSinEntrega", 0)));
+    }
+
+    function validBranchProfileUpdate(companyId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let panelAdmin = isPanelAdmin();
+      return !changed.hasAny(cotizadorAdminOnlyKeys())
+        && !changed.hasAny(deferredPaymentRequestKeys())
+        && !changed.hasAny(["veryGo", "empresa_agencia_ref", "agencyDisplayName", "referenceEmpresa", "id"])
+        && (panelAdmin || (portalCompany(companyId) && !changed.hasAny(["status", "verified", "validationStatus"])))
+        && validRestaurantCotizadorMutation(changed)
+        && (resource.data.get("veryGo", {}).get("status", "pending") != "active"
+          || !changed.hasAny(["address", "city", "areas"]));
+    }
+
+    function validBranchTeamCotizadorUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(["cotizadorConsultasSinEntrega", "cotizadorBloqueado", "cotizadorUltimaConsultaAt"])
+        && validRestaurantCotizadorMutation(changed);
+    }
+
     function isSupportOwnerByResource() {
       return signedIn()
         && resource.data.applicantUid == request.auth.uid;
@@ -62,11 +266,6 @@ service cloud.firestore {
 
       return oldSupport.get("availableAmount", null) == newSupport.get("availableAmount", null)
         && oldSupport.get("eligibility", null) == newSupport.get("eligibility", null);
-    }
-
-    function rangerAccessFieldsUnchanged() {
-      return request.resource.data.get("activo", null) == resource.data.get("activo", null)
-        && request.resource.data.get("status", null) == resource.data.get("status", null);
     }
 
     function isVeryGoOrder() {
@@ -132,9 +331,17 @@ service cloud.firestore {
       ]);
     }
 
-    match /accounts/{document=**} {
-      allow read: if true;
-      allow write: if request.auth != null;
+    match /accounts/{kind}/{accountCollection}/{uid} {
+      allow get: if (signedIn() && request.auth.uid == uid) || isPanelAdmin();
+      allow list: if isPanelAdmin();
+      allow create, delete: if false;
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["displayName", "username", "photoURL"]);
+    }
+    // Preserve legacy account namespaces without granting an overlapping enterprise/master allow.
+    match /accounts/{kind}/{document=**} {
+      allow read: if kind != "empresas" && kind != "very-masters";
+      allow write: if kind != "empresas" && kind != "very-masters" && signedIn();
     }
 
     match /accounts/very-masters/account/{uid} {
@@ -142,13 +349,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    match /clientes/{document=**} {
-      allow read: if true;
-      allow write: if request.auth != null;
+    match /clientes/{uid} {
+      allow read, write: if (signedIn() && request.auth.uid == uid) || isPanelAdmin();
     }
 
     match /clientes/{clienteId}/orders/{orderId} {
-      allow get, list: if isVeryMasterJefe();
+      allow get, list: if (signedIn() && request.auth.uid == clienteId) || isVeryMasterJefe();
 
       allow update: if isVeryMasterJefe()
         && onlyCustomerDeliveryFieldsChanged();
@@ -176,8 +382,64 @@ service cloud.firestore {
       allow write: if request.auth != null;
     }
 
-    match /empresas/{document=**} {
-      allow read, write: if true;
+    match /empresas/{companyId} {
+      allow read: if isPanelAdmin() || portalCompany(companyId) || publicViewer();
+      allow create, delete: if isPanelAdmin();
+      allow update: if isPanelAdmin() || (portalCompany(companyId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["contentProfile", "dataSunat"]));
+      match /comercios/{shopId} {
+        allow read: if isPanelAdmin() || canManageCotizador() || portalCompany(companyId) || branchTeam(companyId, shopId)
+          || (publicViewer() && resource.data.status == true);
+        allow create: if isPanelAdmin()
+          && !request.resource.data.keys().hasAny(
+            ["veryGo", "empresa_agencia_ref", "agencyDisplayName"].concat(deferredPaymentRequestKeys()))
+          && request.resource.data.get("pagosAcumuladosSolicitudEstado", null) == null
+          && request.resource.data.get("pagosAcumuladosHabilitado", false) in [null, false]
+          && request.resource.data.get("cotizadorIlimitadoHabilitado", false) in [null, false];
+        allow delete: if false;
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(cotizadorManageableKeys())
+          && canManageCotizador() && validDeferredPaymentChange(companyId, shopId);
+        allow update: if validBranchProfileUpdate(companyId);
+        allow update: if validBranchTeamCotizadorUpdate() && branchTeam(companyId, shopId);
+        match /productos/{productId} {
+          allow read: if isPanelAdmin() || portalCompany(companyId) || branchTeam(companyId, shopId) || publicViewer();
+          allow create: if isPanelAdmin() || (portalCompany(companyId) && request.resource.data.get("verified", false) == false
+            && request.resource.data.get("validationStatus", "PENDING") != "APPROVED");
+          allow update: if isPanelAdmin() || (portalCompany(companyId)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["verified", "verfied", "validationStatus", "validatedAt", "validationSource"]));
+          allow delete: if isPanelAdmin() || portalCompany(companyId);
+        }
+        match /very-menu/{orderId} {
+          allow read: if isPanelAdmin() || storeOperator(companyId, shopId);
+          allow create, delete: if false;
+          allow update: if storeOperator(companyId, shopId) && (validStoreOrderTransition(companyId, shopId)
+            || validStoreDispatch(companyId, shopId) || validBellAcknowledgement());
+        }
+        match /{childCollection}/{childId} {
+          allow read, write: if childCollection != "very-menu" && childCollection != "productos"
+            && (isPanelAdmin() || portalCompany(companyId));
+          allow read: if childCollection in ["categorias", "adicionales"]
+            && (publicViewer() || branchTeam(companyId, shopId));
+        }
+      }
+    }
+
+    // Marketplace readers and panel queries keep their collectionGroup catalog view.
+    // An authenticated business account receives only its scoped path grants above.
+    match /{parent=**}/comercios/{shopId} {
+      allow read: if isPanelAdmin() || canManageCotizador() || publicViewer();
+    }
+
+    match /clientes/{customerId}/orderRefs/{orderId} {
+      allow read: if (signedIn() && request.auth.uid == customerId) || isPanelAdmin()
+        || storeOperator(resource.data.companyId, resource.data.shopId);
+      allow update: if storeOperator(resource.data.companyId, resource.data.shopId)
+        && resource.data.orderRef == /databases/$(database)/documents/empresas/$(resource.data.companyId)/comercios/$(resource.data.shopId)/very-menu/$(orderId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["updated_at", "updatedAt", "statusSnapshot", "dispatchStatusSnapshot", "paymentStatusSnapshot"])
+        && request.resource.data.statusSnapshot == getAfter(resource.data.orderRef).data.status
+        && request.resource.data.dispatchStatusSnapshot == getAfter(resource.data.orderRef).data.dispatchStatus
+        && request.resource.data.paymentStatusSnapshot == getAfter(resource.data.orderRef).data.paymentStatus;
+      allow create, delete: if false;
     }
 
     match /{path=**}/very-menu/{orderId} {
@@ -193,23 +455,24 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /{path=**}/comercios/{storeId} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-
-    match /empresas_agencia/{document=**} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-
-    match /{path=**}/agencia_empresas/{companyId} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-
-    match /{path=**}/agencia_reporte_pedidos/{reportId} {
-      allow read, write: if request.auth != null;
+    match /empresas_agencia/{agencyId} {
+      allow read: if isPanelAdmin() || agencyOperator(agencyId);
+      allow get: if agencyId == "Xqt6r8r6CWOqSj5CMeaO" && canManageCotizador();
+      allow write: if isPanelAdmin();
+      match /agencia_empresas/{restaurantId} {
+        allow read: if isPanelAdmin() || agencyOperator(agencyId);
+        allow get: if agencyId == "Xqt6r8r6CWOqSj5CMeaO" && canManageCotizador();
+        allow create: if (isPanelAdmin() || agencyOperator(agencyId)) && !request.resource.data.keys().hasAny(["comercio_ref"]);
+        allow update: if (isPanelAdmin() || agencyOperator(agencyId))
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["comercio_ref"]);
+        allow delete: if isPanelAdmin() && !resource.data.keys().hasAny(["comercio_ref"]);
+        match /{collectionId}/{documentId} {
+          allow read, write: if isPanelAdmin() || agencyOperator(agencyId);
+        }
+      }
+      match /{collectionId}/{documentId} {
+        allow read, write: if collectionId != "agencia_empresas" && (isPanelAdmin() || agencyOperator(agencyId));
+      }
     }
 
     match /fases/{document=**} {
@@ -232,19 +495,19 @@ service cloud.firestore {
       allow write: if request.auth != null;
     }
 
-    match /rangers_masters/{document=**} {
-      allow read: if true;
-      allow write: if get(get(/databases/$(database)/documents/rangers_masters/$(request.auth.uid)).data.reference_rol).data.name == "admin";
+    match /rangers_masters/{uid} {
+      allow get: if isPanelAdmin() || (signedIn() && request.auth.uid == uid);
+      allow list, write: if isPanelAdmin();
     }
 
     match /roles/{document=**} {
       allow read: if true;
-      allow write: if get(get(/databases/$(database)/documents/rangers_masters/$(request.auth.uid)).data.reference_rol).data.name == "admin";
+      allow write: if isPanelAdmin();
     }
 
     match /roles_very/{document=**} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow write: if isPanelAdmin();
     }
 
     match /sector_economicos/{document=**} {
@@ -253,7 +516,8 @@ service cloud.firestore {
     }
 
     match /stores_copy_search/{document=**} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isPanelAdmin();
     }
 
     match /suscripciones/{document=**} {
@@ -269,11 +533,15 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    match /users_motorizados/{document=**} {
+    match /users_motorizados/{uid} {
       allow read: if true;
-      allow create, delete: if true;
-      allow update: if canManageSupportFund()
-        || (supportCalculationFieldsUnchanged() && rangerAccessFieldsUnchanged());
+      allow create, delete: if isPanelAdmin();
+      allow update: if canManageSupportFund() || isPanelAdmin()
+        || (signedIn() && request.auth.uid == uid && supportCalculationFieldsUnchanged()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["activo", "status", "reference_agencia"]));
+      match /{childCollection}/{childId}/{document=**} {
+        allow read, write: if isPanelAdmin() || (signedIn() && request.auth.uid == uid);
+      }
     }
 
     match /solicitudes_verymenu/{document=**} {
@@ -281,20 +549,14 @@ service cloud.firestore {
     }
 
     match /{path=**}/very_pedidos_reportados/{orderId} {
-      allow read, write: if request.auth != null;
+      allow read, write: if isPanelAdmin() || isVeryMasterJefe();
     }
 
-    match /{path=**}/orders/{orderId} {
-      allow read, write: if request.auth != null;
-    }
 
     match /subdomains/{document=**} {
       allow read, write: if true;
     }
 
-    match /{path=**}/agencia_pedidos_reportados/{orderId} {
-      allow read, write: if request.auth != null;
-    }
 
     match /ediciones/{document=**} {
       allow read, write: if true;
@@ -302,7 +564,7 @@ service cloud.firestore {
 
     match /category_store_index/{document=**} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow write: if isPanelAdmin();
     }
 
     // =========================
@@ -348,5 +610,45 @@ service cloud.firestore {
         allow delete: if false;
       }
     }
-  }
-}
+ // =========================
+    // ÚLTIMA MILLA RANGERS
+    // =========================
+
+    match /last_mile_package_claims/{packageCode} {
+      allow read: if signedIn();
+      allow create, update: if signedIn();
+      allow delete: if false;
+    }
+
+    match /last_mile_sessions/{sessionId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn();
+      allow delete: if false;
+    }
+
+    match /last_mile_packages/{packageId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn();
+      allow delete: if false;
+    }
+
+    match /last_mile_events/{eventId} {
+      allow read: if signedIn();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+
+    match /last_mile_ranger_locations/{rangerId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn();
+      allow delete: if false;
+    }
+
+    match /last_mile_zones/{zoneId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+  } // ✅ CIERRA match /databases/{database}/documents
+
+} // ✅ CIERRA service cloud.firestore

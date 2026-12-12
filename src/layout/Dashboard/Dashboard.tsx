@@ -1,15 +1,18 @@
 import Link from 'next/link';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import jsCookie from 'js-cookie';
 import { ReactNode, useEffect, useState } from 'react';
-import { Toaster } from 'react-hot-toast';
+import toast, { Toaster } from 'react-hot-toast';
 import {
   FaBuilding,
   FaClipboardList,
   FaHandHoldingUsd,
   FaHome,
   FaListUl,
+  FaMapMarkedAlt,
   FaMotorcycle,
   FaRandom,
+  FaSignOutAlt,
   FaSquare,
   FaStore,
   FaTags,
@@ -36,6 +39,8 @@ export const Dashboard = ({ children }: Props) => {
   const [open, setOpen] = useState(true);
   const [isMobile, setIsMobile] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [signingOut, setSigningOut] = useState(false);
+  const [sessionEmail, setSessionEmail] = useState('');
   const router = useRouter();
   const searchPath = useRouteMatch();
 
@@ -54,9 +59,12 @@ export const Dashboard = ({ children }: Props) => {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth_client, (user) => {
       if (!user) {
+        jsCookie.remove('token');
+        setCheckingAuth(true);
         router.replace('/ingresar');
         return;
       }
+      setSessionEmail(user.email || '');
       setCheckingAuth(false);
     });
     return () => unsubscribe();
@@ -113,8 +121,10 @@ export const Dashboard = ({ children }: Props) => {
   const menus: Menu[] = [
     { title: 'Usuarios', href: '/usuarios', icon: <FaUsers /> },
     { title: 'Motorizados', href: '/motorizados', icon: <FaMotorcycle /> },
+    { title: 'Academia Rangers', href: '/academia', icon: <FaClipboardList /> },
     { title: 'Agencias', href: '/agencias', icon: <FaHome /> },
     { title: 'Fondo de Apoyo', href: '/fondo-apoyo', icon: <FaHandHoldingUsd /> },
+    { title: 'Cotizador Pro', href: '/cotizador-pro', icon: <FaMapMarkedAlt /> },
     { title: 'Empresas', href: '/empresas', icon: <FaBuilding />, gap: true },
     { title: 'Sectores Económicos', href: '/sectores-economicos', icon: <FaListUl /> },
     { title: 'Categorías Principales', href: '/categorias_principales', icon: <FaClipboardList /> },
@@ -124,6 +134,18 @@ export const Dashboard = ({ children }: Props) => {
   ];
 
   const isHomePage = router.pathname === '/' || router.pathname === '/dashboard';
+
+  const closeSession = async () => {
+    setSigningOut(true);
+    try {
+      await signOut(auth_client);
+      jsCookie.remove('token');
+      await router.replace('/ingresar');
+    } catch {
+      toast.error('No se pudo cerrar la sesión. Intenta nuevamente.');
+      setSigningOut(false);
+    }
+  };
 
   const navigateBack = () => {
     const cameFromThisApp = Boolean(
@@ -197,6 +219,20 @@ export const Dashboard = ({ children }: Props) => {
               );
             })}
           </ul>
+          <div className="mt-6 border-t border-white/20 pt-4">
+            {open && <p className="mb-2 break-all px-2 text-xs text-gray-300">{sessionEmail}</p>}
+            <button
+              type="button"
+              title="Cerrar sesión"
+              aria-label="Cerrar sesión"
+              disabled={signingOut}
+              onClick={closeSession}
+              className="flex w-full items-center gap-x-4 rounded-md p-2 text-sm text-gray-300 hover:bg-light-white disabled:opacity-50"
+            >
+              <FaSignOutAlt className="shrink-0" />
+              {open && <span>{signingOut ? 'Cerrando sesión…' : 'Cerrar sesión'}</span>}
+            </button>
+          </div>
         </aside>
 
         <main className="dashboard-content min-w-0 flex-1 overflow-x-hidden px-4 pb-8 pt-20 sm:px-6 md:p-7">

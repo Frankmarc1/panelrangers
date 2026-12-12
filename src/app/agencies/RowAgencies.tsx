@@ -28,7 +28,7 @@ export const RowAgencies = ({ values }: { values: Agency }) => {
           </a>
         </Link>
         <Link href={`/agencias/${values.id}/agentes`}>
-          <a className='btn btn-secondary btn-sm' title='Ver agentes' aria-label='Ver agentes'>
+          <a className='btn btn-secondary btn-sm' title='Restaurantes de la agencia' aria-label='Restaurantes de la agencia'>
             <FaBuilding />
           </a>
         </Link>

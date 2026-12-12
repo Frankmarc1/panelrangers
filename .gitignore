@@ -35,3 +35,11 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .vscode/
+firebase-debug.log*
+firestore-debug.log
+ui-debug.log
+/.next-academy-qa/
+/academy-*.log
+
+# Local operational notes and snapshots containing customer data
+/docs/business-access/
